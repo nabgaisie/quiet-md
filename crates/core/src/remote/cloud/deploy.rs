@@ -24,8 +24,15 @@ const COMPAT_DATE: &str = "2026-08-01";
 /// The Durable Object classes, by migration tag, oldest first: a server is brought from its tag to the last.
 const DO_MIGRATIONS: &[(&str, &[&str])] = &[("v1", &["Library", "Account", "Limiter", "Blobs"])];
 const DO_BINDINGS: &[(&str, &str)] = &[("LIBRARY", "Library"), ("ACCOUNT", "Account"), ("LIMITER", "Limiter"), ("BLOBS", "Blobs")];
-/// Regions Durable Objects and D1 take as a location hint.
+/// Regions Durable Objects take as a location hint.
 pub const REGIONS: &[&str] = &["wnam", "enam", "sam", "weur", "eeur", "apac", "oc", "afr", "me"];
+
+/// D1 and R2 take fewer hints than Durable Objects. Let Cloudflare place them when there is no match.
+fn storage_request(name: &str, region: &str, hint: &str) -> Value {
+    let mut body = json!({ "name": name });
+    if matches!(region, "wnam" | "enam" | "weur" | "eeur" | "apac" | "oc") { body[hint] = json!(region); }
+    body
+}
 
 /// Cloudflare's page for making a token with what deploying needs, filled in.
 pub fn token_page() -> String {
@@ -154,7 +161,7 @@ impl<'a> Cloudflare<'a> {
     fn database(&self, acc: &str, name: &str, region: &str) -> Result<String> {
         let found = self.call("GET", &format!("/accounts/{acc}/d1/database?name={}", query(name)), None)?;
         if let Some(db) = found.as_array().and_then(|l| l.iter().find(|d| d["name"] == name)) { return Ok(db["uuid"].as_str().unwrap_or_default().into()) }
-        let v = self.call("POST", &format!("/accounts/{acc}/d1/database"), Some(json!({ "name": name, "primary_location_hint": region })))?;
+        let v = self.call("POST", &format!("/accounts/{acc}/d1/database"), Some(storage_request(name, region, "primary_location_hint")))?;
         v["uuid"].as_str().map(String::from).ok_or_else(|| Error::Other("Cloudflare made the database but didn't say its id".into()))
     }
 
@@ -171,7 +178,7 @@ impl<'a> Cloudflare<'a> {
     }
 
     fn bucket(&self, acc: &str, name: &str, region: &str) -> Result<()> {
-        match self.raw("POST", &format!("/accounts/{acc}/r2/buckets"), Some((json!({ "name": name, "locationHint": region }).to_string().into_bytes(), "application/json".into())))? {
+        match self.raw("POST", &format!("/accounts/{acc}/r2/buckets"), Some((storage_request(name, region, "locationHint").to_string().into_bytes(), "application/json".into())))? {
             Ok(_) | Err(Failed { code: 10004, .. }) => Ok(()),
             Err(f) => Err(self.error("r2/buckets", f)),
         }
@@ -429,7 +436,7 @@ mod tests {
 
     /// Cloudflare's API as far as deploying goes, in memory.
     #[derive(Default)]
-    struct FakeCf { calls: Mutex<Vec<(String, String)>>, r2: bool, scripts: Mutex<Vec<(String, Option<String>, Value)>>, dbs: Mutex<Vec<String>>, up: Mutex<bool>, sub: Mutex<bool>, sql: Mutex<Vec<String>> }
+    struct FakeCf { country: Option<&'static str>, creates: Mutex<Vec<Value>>, calls: Mutex<Vec<(String, String)>>, r2: bool, scripts: Mutex<Vec<(String, Option<String>, Value)>>, dbs: Mutex<Vec<String>>, up: Mutex<bool>, sub: Mutex<bool>, sql: Mutex<Vec<String>> }
 
     impl Http for FakeCf {
         fn send(&self, req: Request) -> Result<Response> {
@@ -442,7 +449,7 @@ mod tests {
                 return Ok(Response { status: 200, headers: vec![], body: json!({ "ok": true, "protocol": 1, "min_protocol": 1, "mode": "selfhost", "server": { "version": "x", "storage": "do", "region": "apac", "key": "set", "quota": 1 } }).to_string().into_bytes() });
             }
             if req.url.ends_with("/v1/auth/pair") { return Ok(Response { status: 401, headers: vec![], body: br#"{"error":{"code":"unauthorized","message":"no"}}"#.to_vec() }) }
-            if req.url.contains("cdn-cgi/trace") { return Ok(Response { status: 200, headers: vec![], body: b"fl=1\nloc=CN\n".to_vec() }) }
+            if req.url.contains("cdn-cgi/trace") { return Ok(Response { status: 200, headers: vec![], body: format!("fl=1\nloc={}\n", self.country.unwrap_or("CN")).into_bytes() }) }
             assert_eq!(req.headers.iter().find(|(k, _)| k == "Authorization").map(|(_, v)| v.as_str()), Some("Bearer tok"));
             let m = req.method.as_str();
             match (m, path.as_str()) {
@@ -453,14 +460,18 @@ mod tests {
                 ("GET", p) if p.starts_with("/accounts/acc1/d1/database?name=") => ok(json!(self.dbs.lock().unwrap().iter().map(|n| json!({ "name": n, "uuid": format!("db-{n}") })).collect::<Vec<_>>())),
                 ("POST", "/accounts/acc1/d1/database") => {
                     let b: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
-                    assert!(b["primary_location_hint"].is_string());
                     let n = b["name"].as_str().unwrap().to_string();
+                    self.creates.lock().unwrap().push(b);
                     self.dbs.lock().unwrap().push(n.clone());
                     ok(json!({ "uuid": format!("db-{n}") }))
                 }
                 ("POST", p) if p.ends_with("/query") => { self.sql.lock().unwrap().push(serde_json::from_slice::<Value>(req.body.as_deref().unwrap()).unwrap()["sql"].as_str().unwrap().to_string()); ok(json!([])) }
                 ("GET", "/accounts/acc1/r2/buckets?per_page=1") => if self.r2 { ok(json!({ "buckets": [] })) } else { fail(403, 10042) },
-                ("POST", "/accounts/acc1/r2/buckets") => ok(json!({})),
+                ("POST", "/accounts/acc1/r2/buckets") => {
+                    let b: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
+                    self.creates.lock().unwrap().push(b);
+                    ok(json!({}))
+                }
                 ("GET", "/accounts/acc1/workers/scripts") => ok(json!(self.scripts.lock().unwrap().iter().map(|(n, t, _)| json!({ "id": n, "migration_tag": t })).collect::<Vec<_>>())),
                 ("GET", p) if p.ends_with("/settings") => ok(json!({ "bindings": self.scripts.lock().unwrap()[0].2["bindings"].as_array().unwrap().iter().map(|b| if b["type"] == "secret_text" { json!({ "type": "secret_text", "name": b["name"] }) } else { b.clone() }).collect::<Vec<_>>() })),
                 ("PUT", p) if p.starts_with("/accounts/acc1/workers/scripts/") => {
@@ -491,6 +502,7 @@ mod tests {
         assert_eq!(d.connection.base, "https://quiet-sync.han.workers.dev");
         assert!(d.connection.secret.starts_with("qk_") && d.connection.secret.len() == 55);
         assert_eq!((d.storage.as_str(), d.region.as_str()), ("do", "apac"));
+        assert_eq!(cf.creates.lock().unwrap()[0]["primary_location_hint"], "apac");
         let scripts = cf.scripts.lock().unwrap();
         let meta = &scripts[0].2;
         assert_eq!(meta["migrations"]["new_tag"], "v1");
@@ -509,12 +521,33 @@ mod tests {
     }
 
     #[test]
+    fn only_durable_objects_get_their_extra_regions() {
+        for (country, region) in [("GH", "afr"), ("BR", "sam"), ("AE", "me")] {
+            let cf = FakeCf { country: Some(country), r2: true, ..Default::default() };
+            let d = deploy(&cf, "tok", &Options::new("0.2.13"), &|_| {}).unwrap();
+            assert_eq!(d.region, region);
+            assert_eq!(*cf.creates.lock().unwrap(), [
+                json!({ "name": "quiet-sync" }),
+                json!({ "name": "quiet-sync-objects" }),
+            ]);
+            let scripts = cf.scripts.lock().unwrap();
+            let bindings = scripts[0].2["bindings"].as_array().unwrap();
+            assert!(bindings.iter().any(|b| b["name"] == "LOCATION_HINT" && b["text"] == region));
+        }
+    }
+
+    #[test]
     fn deploys_again_over_itself_and_upgrades() {
-        let cf = FakeCf { r2: true, ..Default::default() };
+        let cf = FakeCf { country: Some("GH"), r2: true, ..Default::default() };
         let mut o = Options::new("0.2.4");
         o.region = Some("weur".into());
         let first = deploy(&cf, "tok", &o, &|_| {}).unwrap();
         assert_eq!(first.storage, "r2");
+        {
+            let creates = cf.creates.lock().unwrap();
+            assert_eq!(creates[0]["primary_location_hint"], "weur");
+            assert_eq!(creates[1]["locationHint"], "weur");
+        }
         let second = deploy(&cf, "tok", &o, &|_| {}).unwrap();
         assert_ne!(first.connection.secret, second.connection.secret);
         // One database, made once; the second upload has no migration (the tag is there).
