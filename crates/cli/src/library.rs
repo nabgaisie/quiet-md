@@ -455,11 +455,7 @@ pub(crate) const EDITING: &[EditPref] = &[
     switch("grammar_check", "grammar_check", "false"),
 ];
 
-/// 设置 › 网络与隐私's switches that are the app's alone (匿名使用统计 is `quiet telemetry`'s):
-/// 发送崩溃报告 (`src/crash.rs`).
-pub(crate) const PRIVACY: &[EditPref] = &[
-    switch("crash_reports", "crash_reports", "true"),
-];
+pub(crate) const PRIVACY: &[EditPref] = &[];
 
 fn editing_keys() -> String {
     format!("settings: {}", EDITING.iter().chain(PRIVACY).map(|p| format!("{}={}", p.key, p.values.iter().map(|v| v.0).collect::<Vec<_>>().join("|"))).collect::<Vec<_>>().join(", "))

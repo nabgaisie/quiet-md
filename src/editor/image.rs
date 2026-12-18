@@ -2937,31 +2937,12 @@ impl Editor {
 /// next time an editor opens it.
 static PASTED: std::sync::Mutex<Vec<(String, Option<PathBuf>)>> = std::sync::Mutex::new(Vec::new());
 
-/// The page each pasted web picture was copied from (`clipboard::clipboard_source_url`), for its Referer.
-static PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-
-/// Remembers `page` as where these pasted pictures came from.
-pub(super) fn note_pasted_page(urls: &[String], page: Option<String>) {
-    let Some(page) = page else { return };
-    let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
-    for u in urls {
-        pages.retain(|(x, _)| x != u);
-        pages.push((u.clone(), page.clone()));
-    }
-}
-
-/// The Referers a picture is fetched with, in turn (#626): the page it was copied from, else its own
-/// site (`https://host/`: WordPress and 公众号-style hotlink guards take their own site), then none
-/// (hosts that take only an empty one).
+/// Never forward the clipboard page or URL credentials to an image host.
 fn referers(url: &str) -> Vec<Option<String>> {
-    let page = PAGES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(u, _)| u == url).map(|(_, p)| p.clone());
-    let site = url.split_once("://").and_then(|(scheme, rest)| {
-        let host = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())?;
-        Some(format!("{scheme}://{host}/"))
-    });
-    let mut out: Vec<Option<String>> = vec![];
-    for r in [page, site].into_iter().flatten() {
-        if !out.contains(&Some(r.clone())) { out.push(Some(r)) }
+    let mut out = vec![];
+    if let Some((scheme, rest)) = url.split_once("://")
+        && let Some(host) = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty() && !h.contains('@')) {
+        out.push(Some(format!("{scheme}://{host}/")));
     }
     out.push(None);
     out
@@ -3127,7 +3108,7 @@ fn download(url: &str, dest: &Path, referer: Option<&str>, until: Instant) -> bo
     let tmp = dest.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
     let Ok(file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) else { return false };
     let mut curl = std::process::Command::new("curl");
-    curl.args(["-q", "-gfsSL", "--proto", "=http,https", "--proto-redir", "=http,https", "--connect-timeout", "15", "--max-time", "60", "--speed-time", "20", "--speed-limit", "1", "--retry", "2", "--retry-delay", "1", "-A", BROWSER_UA])
+    curl.args(["-q", "-gfsSL", "--proto", "=http,https", "--proto-redir", "=https", "--connect-timeout", "15", "--max-time", "60", "--speed-time", "20", "--speed-limit", "1", "--retry", "2", "--retry-delay", "1", "-A", BROWSER_UA])
         .args(referer.map(|r| ["-e", r]).into_iter().flatten())
         // (Schannel fails the whole fetch when it can't reach a certificate's revocation server; a browser goes on, #756)
         .args(cfg!(target_os = "windows").then_some("--ssl-no-revoke"))
@@ -3514,15 +3495,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #626: a pasted picture is fetched with the page it came from as the Referer, then its own site,
-    /// then none; one the browser named no page for, its site then none.
     #[test]
-    fn pasted_pictures_fetch_with_their_page_then_their_site() {
-        let u = "https://www.gndown.com/wp-content/uploads/2025/06/df12507bdd3bb35.png".to_string();
-        assert_eq!(super::referers(&u), [Some("https://www.gndown.com/".to_string()), None]);
-        super::note_pasted_page(std::slice::from_ref(&u), Some("https://www.gndown.com/14712.html".into()));
-        assert_eq!(super::referers(&u), [Some("https://www.gndown.com/14712.html".to_string()), Some("https://www.gndown.com/".to_string()), None]);
-        assert_eq!(super::referers("http://a.b:8080?x=1"), [Some("http://a.b:8080/".to_string()), None]);
+    fn image_referers_exclude_paths_queries_and_credentials() {
+        assert_eq!(super::referers("https://host/image?q=private"), [Some("https://host/".into()), None]);
+        assert_eq!(super::referers("https://user:pass@host/image"), [None]);
     }
 
     /// A missing picture's long path keeps its two ends; 在访达中显示 finds the nearest folder there (#544).

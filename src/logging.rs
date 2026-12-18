@@ -14,10 +14,10 @@ static OPENED: OnceLock<PathBuf> = OnceLock::new();
 pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("QUIET_MD_LOG_DIR") { return PathBuf::from(d) }
     #[cfg(target_os = "macos")]
-    let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("quiet.md"));
+    let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("Quiet Personal"));
     #[cfg(not(target_os = "macos"))]
-    let base = fdl_core::app_dirs::data_local().map(|d| d.join("quiet.md").join("logs"));
-    base.unwrap_or_else(|| fdl_core::vfs::temp_dir().join("quiet.md-logs"))
+    let base = fdl_core::app_dirs::data_local().map(|d| d.join("Quiet Personal").join("logs"));
+    base.unwrap_or_else(|| fdl_core::vfs::temp_dir().join("quiet-personal-logs"))
 }
 
 /// The file actually written (the temp fallback included).
@@ -51,19 +51,20 @@ pub fn init() {
         let p = dir.join("quiet-md.log");
         let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20);
         if big { let _ = std::fs::rename(&p, dir.join("quiet-md.old.log")); }
-        let f = OpenOptions::new().create(true).append(true).open(&p)?;
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let f = options.create(true).append(true).open(&p)?;
         let _ = OPENED.set(p);
         Ok(f)
     };
-    if let Ok(f) = open(dir()).or_else(|_| open(fdl_core::vfs::temp_dir().join("quiet.md-logs"))) { let _ = FILE.set(Mutex::new(f)); }
+    if let Ok(f) = open(dir()).or_else(|_| open(fdl_core::vfs::temp_dir().join("quiet-personal-logs"))) { let _ = FILE.set(Mutex::new(f)); }
     let _ = log::set_logger(&Logger).map(|()| log::set_max_level(log::LevelFilter::Info));
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         write(&format!("PANIC {info}\n{}\n{}", std::backtrace::Backtrace::force_capture(), frames()));
         default(info);
     }));
-    // A structured record of the same panic (and the handlers for crashes that are not panics).
-    crate::crash::install();
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     write(&format!("start Quiet {} ({exe})", env!("CARGO_PKG_VERSION")));
 }

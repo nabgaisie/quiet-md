@@ -3,7 +3,7 @@
 // std calls that panic in a browser (clippy.toml); natively web_time is std, so only here.
 #![cfg_attr(target_family = "wasm", deny(clippy::disallowed_methods))]
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+pub(crate) const APP_ID: &str = "com.nanagaisie.quietpersonal";
 
 /// The tests never reach the system keychain nor this computer's cloud sign-in: `fdl_core` is a plain
 /// dependency here (its `cfg!(test)` is false), so without `QUIET_CLOUD_HOME` a test's cloud home is the
@@ -90,7 +90,6 @@ mod masonry;
 mod html;
 mod input;
 mod logging;
-mod crash;
 mod modes;
 mod spelling;
 mod typewriter;
@@ -183,7 +182,6 @@ mod entries;
 mod tree_writes;
 mod ui;
 mod update;
-mod usage;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
@@ -290,10 +288,6 @@ fn start(existed: bool, scripted: bool, background: bool, opening: impl FnOnce()
     app::set_menus(cx);
     update::init(cx);
     cloud::init(cx);
-    usage::init(cx);
-    crash::init(cx);
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    if !scripted { agent_connect::prefetch_panel_web(); }
     devtools::before_windows();
     // Started at login (autostart, #486): no window, only the tray icon or the Dock, unless something
     // needs saying (the library couldn't be made) or there is nowhere else to find it (no tray).
@@ -356,7 +350,7 @@ fn main() { web::main() }
 #[cfg(any(target_os = "macos", windows))]
 fn cli_args() -> Option<Vec<String>> {
     let mut args = std::env::args_os();
-    let named = args.next().and_then(|a| std::path::Path::new(&a).file_stem().map(|s| s.eq_ignore_ascii_case("quiet"))).unwrap_or(false);
+    let named = args.next().and_then(|a| std::path::Path::new(&a).file_stem().map(|s| s.eq_ignore_ascii_case("quiet-personal") || s.eq_ignore_ascii_case("quiet"))).unwrap_or(false);
     let rest: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
     (named || rest.first().is_some_and(|a| a == "--cli")).then_some(rest)
 }

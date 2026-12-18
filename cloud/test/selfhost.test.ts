@@ -3,7 +3,8 @@
 // the key and with one-time codes, revoking and changing the key, Google and
 // Apple gone, blobs in the Blobs Durable Object instead of R2, the web
 // client's CORS and WebSocket token, and a sync end to end on top.
-import { SELF, env, runInDurableObject } from "cloudflare:test";
+import worker from "../api/src/index";
+import { SELF, env, runInDurableObject, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { P, decodeFramed, encodeFramed, type Changes, type Head, type NewKey, type PairCode, type SignedIn, type Status } from "../shared/api";
 import { encodeCommit, encodeTree, objectSha, type Item } from "../shared/objects";
@@ -238,6 +239,20 @@ describe("a self-hosted server", () => {
     // Nothing went to R2: there is none. Small contents live in the account's SQLite, the big one here.
     const used: number = await (runInDurableObject as any)(E.BLOBS.get(E.BLOBS.idFromName("blobs")), (o: any) => o.stored());
     expect(used).toBeGreaterThanOrEqual(big.length);
+  });
+
+  it("rejects unencrypted libraries and upstream web access on the personal server", async () => {
+    const t = await token(KEY, "personal");
+    const ctx = createExecutionContext();
+    const req = new Request(`${BASE}/v1/libraries`, {
+      method: "POST", headers: { Authorization: `Bearer ${t}`, Origin: "https://app.quiet.md", [P.headers.protocol]: String(P.protocol) },
+      body: JSON.stringify({ name: "plaintext", format: 6 }),
+    });
+    const res = await worker.fetch(req, { ...E, MODE: "selfhost", E2EE: "default", ALLOWED_ORIGINS: "" }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("requires end-to-end encryption");
+    expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
   });
 
   it("follows the devices on end-to-end encryption (opt-in), its keys in its own D1", async () => {

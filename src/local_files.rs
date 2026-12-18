@@ -98,7 +98,6 @@ impl Workspace {
     /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         use fdl_core::app_url::Target;
-        crate::logging::write(&format!("link {url}"));
         // The Home Screen's long-press menu (`home_shortcuts`), which no link can name.
         if let Some(kind) = url.strip_prefix(crate::home_shortcuts::PREFIX) { return self.home_shortcut(kind, window, cx) }
         // End-to-end encryption's pairing codes (cloud-e2ee.md §6.3), scanned in the app (`cloud::scan_pair`) or

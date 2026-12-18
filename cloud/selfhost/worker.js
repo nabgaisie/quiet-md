@@ -1,5 +1,5 @@
 // Quiet's self-hosted sync server, built by cloud/scripts/build-selfhost.mjs from cloud/api; don't edit.
-// Source: https://github.com/s1dashu/quiet-md/tree/main/cloud — docs/design/cloud-self-host.md
+// Source: https://github.com/nabgaisie/quiet-md/tree/personal/cloud — docs/design/cloud-self-host.md
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -5774,6 +5774,7 @@ async function route(req, env, ctx) {
   if (is("POST", "v1", "libraries")) {
     const b = await body(req);
     const sealed = b.enc === "x1";
+    if (env.MODE === "selfhost" && env.E2EE === "default" && !sealed) fail("forbidden", "This server requires end-to-end encryption");
     if (b.enc !== void 0 && b.enc !== "none" && !sealed) fail("bad_request", "enc");
     if (sealed && (!e2ee(env) || !seals)) fail("upgrade_required", "end-to-end encryption isn't available here");
     const name = sealed ? "" : typeof b.name === "string" ? b.name.trim().slice(0, 255) : "";

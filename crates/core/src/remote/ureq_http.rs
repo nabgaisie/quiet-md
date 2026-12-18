@@ -31,12 +31,12 @@ impl UreqHttp {
     pub fn local() -> Self { UreqHttp { fixed: Some(Route::direct()), local: true, agents: Arc::default(), good: Arc::default() } }
 
     /// The way the last request that went through used: a proxy's URL, or None directly (`quiet sync check`).
-    pub fn way(&self) -> Option<Option<String>> { self.good.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    pub fn way(&self) -> Option<Option<String>> { self.good.lock().unwrap_or_else(|e| e.into_inner()).clone().map(|p| p.map(|s| proxy::display_url(&s))) }
 
     fn agent(&self, way: &Option<String>) -> std::result::Result<ureq::Agent, String> {
         let mut agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(a) = agents.get(way) { return Ok(a.clone()) }
-        let proxy = match way { Some(p) => Some(ureq::Proxy::new(p).map_err(|e| format!("{p}: {e}"))?), None => None };
+        let proxy = match way { Some(p) => Some(ureq::Proxy::new(p).map_err(|_| format!("invalid proxy: {}", proxy::display_url(p)))?), None => None };
         let agent: ureq::Agent = if self.local {
             ureq::Agent::config_builder().http_status_as_error(false).proxy(None).timeout_global(Some(Duration::from_secs(300))).build().into()
         } else {
@@ -74,9 +74,9 @@ impl UreqHttp {
             for _ in 0..2 { if !stale(&r) { break } r = once(&agent, req.clone(), sent, got, stop) }
             match r {
                 Ok(x) => { *self.good.lock().unwrap_or_else(|e| e.into_inner()) = Some(way); return Ok(x) }
-                Err((Error::Offline(m), true)) => said.push(match &way { Some(p) => format!("{p}: {m}"), None if n > 1 => format!("direct: {m}"), None => m }),
+                Err((Error::Offline(m), true)) => said.push(match &way { Some(p) => format!("{}: {m}", proxy::display_url(p)), None if n > 1 => format!("direct: {m}"), None => m }),
                 // What the ways before said still goes with it.
-                Err((Error::Offline(m), c)) if !said.is_empty() => { said.push(match &way { Some(p) => format!("{p}: {m}"), None => format!("direct: {m}") }); return Err((Error::Offline(said.join("; ")), c)) }
+                Err((Error::Offline(m), c)) if !said.is_empty() => { said.push(match &way { Some(p) => format!("{}: {m}", proxy::display_url(p)), None => format!("direct: {m}") }); return Err((Error::Offline(said.join("; ")), c)) }
                 Err(e) => return Err(e),
             }
         }

@@ -818,6 +818,9 @@ fn a_device_connects_with_the_key_and_another_with_a_pairing_code() {
     let c = Connection::parse(&format!("{BASE}/pair#qk_the_server_key_000000000000")).unwrap();
     let user = connect_in(&a, cloud.clone(), &c, "macos").unwrap();
     assert_eq!(user.plan, "self");
+    let api = a.api(cloud.clone(), "macos");
+    assert!(matches!(create_library(&a, &api, "private"), Err(Error::Locked(_))));
+    assert!(api.libraries().unwrap().is_empty());
     assert!(a.token().is_some());
     // A wrong key is refused and keeps nothing.
     let b_dir = temp("self-b");
@@ -854,9 +857,18 @@ fn two_devices_sync_through_a_server_of_their_own() {
         connect_in(&p.home, cloud.clone(), &c, "macos").unwrap();
         p
     };
+    let legacy = pc("legacy");
+    assert!(matches!(create_library(&legacy.home, &legacy.api(), "private"), Err(Error::Locked(_))));
+    assert!(legacy.api().libraries().unwrap().is_empty());
+    cloud.set_e2ee("default");
     let (a, b) = (pc("a"), pc("b"));
+    use crate::remote::cloud::e2ee::account::{DeviceKeys, recover, setup};
+    let (u, recovery) = setup(&a.api(), DeviceKeys::generate(&a.id), "a").unwrap();
+    a.home.keep_unlocked(u);
     a.write("note.md", "hello from a");
     let lib = a.on(None).library;
+    assert!(a.home.is_encrypted(&lib));
+    b.home.keep_unlocked(recover(&b.api(), &recovery, DeviceKeys::generate(&b.id), "b").unwrap());
     assert!(synced(&a.state()));
     b.on(Some(&lib));
     assert!(synced(&b.state()));

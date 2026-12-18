@@ -138,15 +138,6 @@ pub struct Preferences {
     pub quick_hotkey: bool,
     /// Look for a new version now and then (update.rs).
     pub auto_update: bool,
-    /// 匿名使用统计 (usage.rs; the `quiet` command line tool's crates/cli/src/usage.rs reads it too):
-    /// its own switch, on in a new install. None only in a file from before it stood alone (#771),
-    /// where it followed 自动检查更新 until touched: `load` fixes it once to that and writes it back.
-    /// Missing reads None (the field's own default), not the new install's Some(true).
-    #[serde(default)]
-    pub usage_stats: Option<bool>,
-    /// 发送崩溃报告 (crash.rs): on by default, missing from older files means on (the struct's
-    /// `serde(default)`; a field-level one would read false). Off sends nothing; the records stay.
-    pub crash_reports: bool,
     /// Light or dark look: "light", "dark", or empty to follow the system.
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
@@ -431,13 +422,11 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: Some(true), crash_reports: true, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, folder_name_unfolds: true, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], board_top_picks: Default::default(), board: Default::default() }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: false, quick_hotkey: true, auto_update: false, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, folder_name_unfolds: true, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], board_top_picks: Default::default(), board: Default::default() }
     }
 }
 
 impl Preferences {
-    /// 匿名使用统计 on: its own switch, whatever 自动检查更新 says (#771; `settle_usage_stats`).
-    pub fn usage_stats(&self) -> bool { self.usage_stats.unwrap_or(true) }
     pub fn theme_id(&self) -> String {
         if !self.theme.is_empty() { self.theme.clone() } else if self.feishu { "feishu".into() } else { "craft".into() }
     }
@@ -465,7 +454,6 @@ pub(crate) fn show_lang(lang: Lang) {
 pub fn load() {
     *STAMP.lock().unwrap() = stamp();
     let mut p = fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<Preferences>(&b).ok()).unwrap_or_default();
-    if settle_usage_stats(&mut p) { keep_usage_stats(p.usage_stats.unwrap_or(true)); }
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -479,22 +467,6 @@ pub fn load() {
     #[cfg(test)]
     p.set_lang(Lang::En);
     apply(p);
-}
-
-/// #771: 匿名使用统计 untouched in an older file followed 自动检查更新; from now on it is its own
-/// switch, fixed once to what it was then, so whoever had turned updates off stays uncounted.
-fn settle_usage_stats(p: &mut Preferences) -> bool {
-    if p.usage_stats.is_some() { return false }
-    p.usage_stats = Some(p.auto_update);
-    true
-}
-
-/// Writes the settled 匿名使用统计 into preferences.json, touching nothing else in it.
-fn keep_usage_stats(on: bool) {
-    let Some(mut v) = fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return };
-    let Some(o) = v.as_object_mut() else { return };
-    o.insert("usage_stats".into(), on.into());
-    if let Ok(b) = serde_json::to_vec_pretty(&v) { let _ = fdl_core::vfs::write(path(), b); }
 }
 
 /// The top-level folder whose look is in use: the one in front, when a top-level folder is open.
@@ -1885,8 +1857,6 @@ impl Workspace {
             self.show_toast_kind(ui::ToastKind::Error, &format!("{}: {e}", tr("设置保存失败", "Saving settings failed")), cx);
             return;
         }
-        // 匿名使用统计 off: forget the app's id and waiting days.
-        if old.usage_stats() && !p.usage_stats() { crate::usage::forget(); }
         if p.appearance != old.appearance { apply_appearance(&p.appearance); }
         if p.close_to_tray != old.close_to_tray { crate::tray::sync(); }
         if p.doc_family != old.doc_family { crate::fonts::probe(&p.doc_family, cx); }
@@ -2193,16 +2163,8 @@ impl Workspace {
         let p = prefs();
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(group("group-privacy", None, [
-                Some(row(tr("自动下载网络图片", "Download web images"), desc(tr("关闭后不联网，网络图片显示为占位，点击单独加载。", "When off the app stays offline; web images show a placeholder you can click to load.")),
+                Some(row(tr("自动下载网络图片", "Download web images"), desc(tr("关闭后不联网，网络图片显示为占位，点击单独加载。", "When off, click a placeholder to load a web image.")),
                     switch("pref-remote", p.remote_images).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx)))).into_any_element()),
-                // the web is always the latest build
-                (!cfg!(target_family = "wasm")).then(|| row(tr("自动检查更新", "Check for updates automatically"), desc(tr("只读取一份版本信息，不发送任何数据；新版本由你决定何时下载安装。", "Reads a version file and sends nothing about you; you decide when to download and install.")),
-                    switch("pref-update", p.auto_update).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.auto_update = !p.auto_update, cx)))).into_any_element()),
-                Some(row(tr("匿名使用统计", "Anonymous usage statistics"), desc(tr("Quiet 和命令行工具 quiet 每天发送一次匿名的使用次数，例如应用打开了几次、各命令运行了几次。只有计数，不含任何个人信息、文档内容或文件名。", "Quiet and the quiet command line tool send anonymous usage counts once a day, such as how often the app was opened and each command ran. Only counts: no personal information, documents or file names.")),
-                    switch("pref-usage-stats", p.usage_stats()).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.usage_stats = Some(!p.usage_stats()), cx)))).into_any_element()),
-                // the web reports nothing (crash.rs)
-                (!cfg!(target_family = "wasm")).then(|| row(tr("发送崩溃报告", "Send crash reports"), desc(tr("Quiet 出错退出后，下次打开时发送一份报告，只包含出错位置和版本，不含文档内容。", "After Quiet quits on an error, it sends a report the next time it opens: only where it went wrong and the version, never your documents.")),
-                    switch("pref-crash-reports", p.crash_reports).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.crash_reports = !p.crash_reports, cx)))).into_any_element()),
             ].into_iter().flatten().collect()))
             // 网络代理: every request Quiet makes on its own goes through it (moved here from 同步, 2026-12-08)
             .when(!cfg!(target_family = "wasm") && !cfg!(target_os = "ios"), |d| d.child(self.proxy_group(cx)))
@@ -2664,14 +2626,12 @@ impl Workspace {
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
-            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Quiet"))
+            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Quiet Personal"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), env!("CARGO_PKG_VERSION"))))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(if cfg!(target_os = "macos") { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your Mac.") }
                 // a phone signs in to sync: no "no account" there
                 else if cfg!(mobile) { tr("本地优先的笔记应用：文档就是你设备上的文件。", "Local-first notes: your documents are files on your device.") }
                 else { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your computer.") })))
-            // the web is always the latest build, iOS updates through the App Store / TestFlight: nothing to update here
-            .when(!cfg!(any(target_family = "wasm", target_os = "ios")), |d| d.child(group("group-update", None, vec![update_row(cx).into_any_element()])))
             // The guides of this version beside the ones there are (a first launch's, maybe older).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Getting started"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s guide in a new folder; your existing guides and documents stay as they are.")),
                 button("import-guide", tr("重新导入", "Re-import")).on_click(cx.listener(|w, _, window, cx| w.import_guides(window, cx)))).into_any_element()]))
@@ -2686,7 +2646,7 @@ impl Workspace {
 
 /// 关于 › 官网 and 项目主页: the website and the source repository, opened in the 打开链接 browser.
 const SITE: &str = "https://quiet.md";
-const REPO: &str = "https://github.com/s1dashu/quiet-md";
+const REPO: &str = "https://github.com/nabgaisie/quiet-md";
 
 /// The header's update button, only once a new version has downloaded and
 /// verified in the background (update.rs): a small green disc with a white
@@ -2716,30 +2676,6 @@ pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
         .tip(&tip, None)
         .on_click(move |_, _, cx| if let State::Ready(..) = &state { crate::update::install(cx) })
         .into_any_element())
-}
-
-/// 软件更新: where the updater stands and the one next step.
-fn update_row(cx: &mut Context<Workspace>) -> Div {
-    use crate::update::State;
-    let state = crate::update::state(cx);
-    let (title, detail): (SharedString, Option<SharedString>) = match &state {
-        State::Idle => (tr("软件更新", "Software update").into(), None),
-        State::Unsupported => (tr("软件更新", "Software update").into(), desc(tr("这个版本不能自动更新，请从网站下载新版本。", "This copy cannot update itself. Download new versions from the website."))),
-        State::Checking => (tr("正在检查更新…", "Checking for updates…").into(), None),
-        State::Current => (tr("已是最新版本", "Quiet is up to date").into(), None),
-        State::Available(m) => (crate::localized_format!("新版本 {} 可用", "Version {} is available", m.version).into(), None),
-        State::Downloading(m) => (crate::localized_format!("正在后台下载 {}（{:.0}%）", "Downloading {} in the background ({:.0}%)", m.version, crate::update::progress(m) * 100.).into(), desc(tr("下载完成后会提示你重启。", "Quiet asks you to restart once it has downloaded."))),
-        State::Ready(m, _) => (crate::localized_format!("{} 已准备好", "{} is ready to install", m.version).into(), desc(tr("重启后完成更新，打开的文档会先保存。", "Quiet restarts to finish; open documents are saved first."))),
-        State::Installing(m) => (crate::localized_format!("{} 将在退出后安装", "{} installs when Quiet quits", m.version).into(), None),
-        State::Failed(e) => (tr("更新失败", "Update failed").into(), Some(e.clone().into())),
-    };
-    let control = match &state {
-        State::Checking | State::Downloading(_) | State::Installing(_) => None,
-        State::Available(_) => Some(button("update-download", tr("下载更新", "Download")).on_click(|_, _, cx| crate::update::download(cx))),
-        State::Ready(..) => Some(button("update-install", tr("重启以更新", "Restart to Update")).on_click(|_, _, cx| crate::update::install(cx))),
-        _ => Some(button("update-check", tr("检查更新", "Check Now")).on_click(|_, _, cx| crate::update::check(true, cx))),
-    };
-    row(title, detail, div().children(control))
 }
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.
@@ -3716,27 +3652,11 @@ mod preference_tests {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn usage_stats_stands_apart_from_automatic_updates() {
-        use super::{settle_usage_stats, Preferences};
-        let old = |json: &str| { let mut p: Preferences = serde_json::from_str(json).unwrap(); let settled = settle_usage_stats(&mut p); (p, settled) };
-        // #771: an older file's untouched switch is fixed once to what it followed then.
-        let (p, settled) = old(r#"{"auto_update": false}"#);
-        assert!(settled && p.usage_stats == Some(false) && !p.usage_stats());
-        let (p, settled) = old(r#"{"auto_update": true}"#);
-        assert!(settled && p.usage_stats == Some(true) && p.usage_stats());
-        // Touched before: kept as it is, either way round.
-        let (p, settled) = old(r#"{"auto_update": false, "usage_stats": true}"#);
-        assert!(!settled && p.usage_stats());
-        let (p, settled) = old(r#"{"auto_update": true, "usage_stats": false}"#);
-        assert!(!settled && !p.usage_stats());
-        // A new install counts, and saves the switch.
-        let mut p = Preferences::default();
-        assert!(!settle_usage_stats(&mut p) && p.usage_stats());
-        assert_eq!(serde_json::to_value(&p).unwrap()["usage_stats"], true);
-        // Then turning 自动检查更新 off leaves it alone.
-        p.auto_update = false;
-        let back: Preferences = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
-        assert!(back.usage_stats() && p.usage_stats());
+    fn personal_defaults_do_not_contact_upstream() {
+        let p = super::Preferences::default();
+        assert!(!p.auto_update && !p.remote_images);
+        let v = serde_json::to_value(&p).unwrap();
+        assert!(v.get("usage_stats").is_none() && v.get("crash_reports").is_none());
     }
 
     use super::{arrange, Choice, Lang, Preferences};

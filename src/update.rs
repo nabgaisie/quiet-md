@@ -124,6 +124,8 @@ fn backoff(failures: u32) -> Duration {
 /// Starts the periodic check, and shows a package an earlier launch staged.
 pub fn init(cx: &mut App) {
     cx.set_global(Updater { state: State::Idle, last: None, next: None, failures: 0, busy: false, forced: None, policy_last: None, policy_busy: false });
+    // No periodic checks, update policy or staged packages in the personal build.
+    if !supported() { return }
     let staged = cx.background_executor().spawn(async { if !supported() { return None } tidy(); staged() });
     cx.spawn(async move |cx| {
         let Some((m, path)) = staged.await else { return };
@@ -143,8 +145,6 @@ pub fn init(cx: &mut App) {
             cx.background_executor().timer(scaled(LOOK_EVERY)).await;
         }
     }).detach();
-    #[cfg(target_os = "macos")]
-    cx.background_executor().spawn(async { tidy_renamed() }).detach();
     #[cfg(target_os = "windows")]
     std::thread::spawn(tidy_moved_aside);
     // The policy, while 自动检查更新 is on (#771): soon after launch, then whenever it is due.
@@ -210,6 +210,7 @@ pub fn check_if_stale(cx: &mut App) {
 /// `manual` (检查更新…) also reports failures and an up-to-date copy and goes
 /// ahead on a metered connection; the automatic check says nothing at all.
 pub fn check(manual: bool, cx: &mut App) {
+    if !supported() { return }
     match state(cx) {
         State::Checking | State::Downloading(_) | State::Installing(_) => return,
         // A staged package waits for its pill; the automatic check still looks for a newer one.
@@ -394,7 +395,7 @@ fn release_manifest(version: &str) -> Result<Manifest, String> {
 /// goes off first, so the older copy does not update itself straight back (it reads the same
 /// switch); 关于 turns it on again. A failure says why on the page and changes nothing.
 pub fn rollback(version: String, cx: &mut App) {
-    if rollback_state(cx).version.is_some() || cx.global::<Updater>().busy { return }
+    if !supported() || rollback_state(cx).version.is_some() || cx.global::<Updater>().busy { return }
     cx.set_global(RollbackState { version: Some(version.clone()), error: None });
     cx.refresh_windows();
     let task = cx.background_executor().spawn({ let v = version.clone(); async move { release_manifest(&v).and_then(|m| fetch_package(&m)) } });
@@ -552,55 +553,6 @@ fn check_policy(cx: &mut App) {
     }).detach();
 }
 
-/// 日活 the way Brave counts it (docs/design/TELEMETRY.md 第 11 节): the first policy read of a UTC day
-/// also asks for `latest/a/<platform>/<flags>/policy.json`, `flags` saying whether this is the copy's
-/// first today (`d`), this ISO week (`w`), this month (`m`). The download site rewrites it to
-/// `latest/policy.json` and its analytics count the paths. No id; sent by every copy that reads the policy,
-/// that is with 自动检查更新 on (#771). Kept: only the day of the last ping the server answered, so a
-/// failed one is sent again an hour later and never twice.
-fn active_ping(base: &str, platform: &str) {
-    let file = active_file();
-    let today = (fdl_core::time::now() / 86400) as i64;
-    let last = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<i64>().ok());
-    let flags = active_flags(last, today);
-    if flags.is_empty() { return }
-    let url = format!("{}/a/{platform}/{flags}/policy.json", base.trim_end_matches('/'));
-    let testing = override_url().is_some() || cfg!(test);
-    let proxy = curl_proxy();
-    let run = |p: Option<&CurlProxy>| curl_via(testing, p).args(["--max-time", "20", "-o"]).arg(if cfg!(windows) { "NUL" } else { "/dev/null" }).arg(&url)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok().and_then(|s| s.code());
-    let mut code = run(proxy.as_ref());
-    if matches!(code, Some(5 | 7 | 97)) && proxy.as_ref().is_some_and(|p| p.direct) { code = run(None) }
-    // 0, or 22: the server answered (with an error status: counted all the same).
-    if matches!(code, Some(0 | 22)) {
-        if let Some(dir) = file.parent() { let _ = std::fs::create_dir_all(dir); }
-        let _ = std::fs::write(&file, today.to_string());
-    }
-}
-
-fn active_file() -> PathBuf { updates_dir().with_file_name("active-day") }
-
-/// `d`, `w`, `m` for a first look today, this ISO week (Monday to Sunday), this month (UTC), given the
-/// day (since 1970) of the last one; empty when today was counted already.
-fn active_flags(last: Option<i64>, today: i64) -> String {
-    let monday = |d: i64| d - (d + 3).rem_euclid(7);
-    let month = |d: i64| { let (y, m, _) = civil(d); y * 12 + m };
-    let Some(last) = last.filter(|&l| l <= today) else { return "dwm".into() };
-    [(last != today, 'd'), (monday(last) != monday(today), 'w'), (month(last) != month(today), 'm')].iter().filter(|f| f.0).map(|f| f.1).collect()
-}
-
-/// Year, month, day of `days` since 1970-01-01.
-fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
 fn policy_comment(policy: &str) -> String {
     use sha2::Digest;
     let hash = sha2::Sha256::digest(policy.as_bytes());
@@ -637,7 +589,6 @@ fn fetch_required() -> Result<Required, Error> {
     let platform = platform().unwrap();
     let key = public_key().ok_or(Error::Unsupported)?;
     let base = override_url().unwrap_or_else(|| BASE.into());
-    active_ping(&base, platform);
     let policy = match curl(&["--max-time", "20", &format!("{}/policy.json", base.trim_end_matches('/'))]) {
         Ok(bytes) => {
             let policy = verify_policy(&bytes, &key);
@@ -746,31 +697,9 @@ pub(crate) fn newer(a: &str, b: &str) -> bool {
     (a, a_released) > (b, b_released)
 }
 
-/// This copy can replace itself: an installed, release-signed build. On macOS
-/// that means signed with a Developer ID, as release.sh signs: a local preview
-/// signed with an Apple Development certificate carries the same team, and
-/// would otherwise "update" itself into the last release (Dec 10, a preview of
-/// main still at 0.2.5 replaced itself with 0.2.6).
-fn supported() -> bool {
-    if platform().is_none() || public_key().is_none() { return false }
-    if override_url().is_some() { return true }
-    if crate::devtools::scripted() { return false }
-    #[cfg(target_os = "macos")]
-    {
-        // The updater probes this on a background thread at startup; the changelog asks while
-        // drawing each rollback row. Don't run codesign again on every scroll frame.
-        static RELEASE_SIGNED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *RELEASE_SIGNED.get_or_init(|| app_bundle().is_some_and(|app| team(&app).is_some() && developer_id(&app)))
-    }
-    #[cfg(target_os = "windows")]
-    { std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("unins000.exe").is_file())).unwrap_or(false) }
-    #[cfg(target_os = "linux")]
-    { appimage().is_some() }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    { false }
-}
+/// Only the built-in offline signature test can supply an update endpoint.
+fn supported() -> bool { REDIRECT.get().is_some() && platform().is_some() && public_key().is_some() }
 
-/// The newest version when it is later than this one.
 fn fetch_manifest() -> Result<Option<Manifest>, Error> {
     if !supported() { return Err(Error::Unsupported) }
     let m = read_manifest(platform().unwrap()).map_err(Error::Failed)?;
@@ -1192,13 +1121,6 @@ fn team(app: &Path) -> Option<String> {
     (id != "not set" && !id.is_empty()).then(|| id.to_string())
 }
 
-/// Signed for distribution outside the App Store (`Authority=Developer ID Application: …`).
-#[cfg(target_os = "macos")]
-fn developer_id(app: &Path) -> bool {
-    let Ok(out) = Command::new("/usr/bin/codesign").args(["-d", "-vv"]).arg(app).stdin(Stdio::null()).output() else { return false };
-    String::from_utf8_lossy(&out.stderr).lines().any(|l| l.starts_with("Authority=Developer ID Application"))
-}
-
 /// Waits for `pid` to exit, swaps the bundles (putting the old one back if the
 /// new one cannot move in) and opens whichever is in place. The new bundle goes
 /// in at `dest`: the running one's path, or Quiet.app beside an old quiet.md.app
@@ -1215,41 +1137,6 @@ if mv "$app" "$old"; then
   if mv "$new" "$dest"; then rm -rf "$old"; else mv "$old" "$app"; dest=$app; fi
 else dest=$app; fi
 /usr/bin/open -n "$@" "$dest""#;
-
-/// After the rename to Quiet.app (0.2.1), for a copy running as Quiet.app: links to
-/// the `quiet` tool in a quiet.md.app beside it (Settings › Agent's, Homebrew's,
-/// one made by hand) point here again, and that old copy, left beside a new
-/// download, goes to the Trash unless it is running. Only a bundle of this app.
-#[cfg(target_os = "macos")]
-fn tidy_renamed() {
-    use objc::runtime::{BOOL, Object};
-    use objc::{class, msg_send, sel, sel_impl};
-    let Some(me) = app_bundle() else { return };
-    if renamed(&me) != me || me.file_name().is_some_and(|n| n.eq_ignore_ascii_case("quiet.md.app")) { return }
-    let old = me.with_file_name("quiet.md.app");
-    let (old_cli, cli) = (old.join("Contents/MacOS/quiet"), me.join("Contents/MacOS/quiet"));
-    let links = [dirs::home_dir().map(|h| h.join(".local/bin/quiet")), Some("/usr/local/bin/quiet".into()), Some("/opt/homebrew/bin/quiet".into())];
-    for link in links.into_iter().flatten() {
-        if std::fs::read_link(&link).is_ok_and(|t| t == old_cli) && cli.exists() {
-            let _ = std::fs::remove_file(&link).and_then(|_| std::os::unix::fs::symlink(&cli, &link));
-        }
-    }
-    // Same name on a case-insensitive disk: this is the old copy (renamed() said so above).
-    if !old.is_dir() || old.canonicalize().ok() == me.canonicalize().ok() { return }
-    let id = Command::new("/usr/bin/plutil").args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"]).arg(old.join("Contents/Info.plist")).output();
-    if !id.is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "com.s1dashu.quietmd") { return }
-    let running = Command::new("/usr/bin/pgrep").arg("-f").arg(old.join("Contents/MacOS/quiet_md")).stdout(Stdio::null()).status();
-    if running.is_ok_and(|s| s.success()) { return }
-    let path = old.to_string_lossy().into_owned();
-    unsafe {
-        let ns: *mut Object = msg_send![class!(NSString), alloc];
-        let ns: *mut Object = msg_send![ns, initWithBytes:path.as_ptr() length:path.len() encoding:4usize];
-        let url: *mut Object = msg_send![class!(NSURL), fileURLWithPath:ns];
-        let fm: *mut Object = msg_send![class!(NSFileManager), defaultManager];
-        let _: BOOL = msg_send![fm, trashItemAtURL:url resultingItemURL:std::ptr::null_mut::<*mut Object>() error:std::ptr::null_mut::<*mut Object>()];
-        let _: () = msg_send![ns, release];
-    }
-}
 
 /// Where an update of the bundle at `app` goes: Quiet.app in place of quiet.md.app
 /// (renamed with the app, 0.2.1) unless a Quiet.app is there already; else `app`.
@@ -1547,22 +1434,9 @@ mod tests {
     }
 
     #[test]
-    fn active_flags_mark_the_first_look_of_a_day_week_and_month() {
-        use super::{active_flags, civil};
-
-        let day = |y: i64, m: i64, d: i64| (0..30000).find(|&n| civil(n) == (y, m, d)).unwrap();
-        assert_eq!(civil(0), (1970, 1, 1));
-        // 2026-12-16 is a Wednesday.
-        let wed = day(2026, 12, 16);
-        assert_eq!(active_flags(None, wed), "dwm");
-        assert_eq!(active_flags(Some(wed), wed), "");
-        assert_eq!(active_flags(Some(day(2026, 12, 14)), wed), "d"); // Monday, same week
-        assert_eq!(active_flags(Some(day(2026, 12, 13)), wed), "dw"); // Sunday before
-        assert_eq!(active_flags(Some(day(2026, 11, 30)), day(2026, 12, 1)), "dm"); // Mon 30 Nov → Tue 1 Dec
-        assert_eq!(active_flags(Some(day(2026, 12, 31)), day(2027, 1, 1)), "dm"); // Thu → Fri, same ISO week
-        assert_eq!(active_flags(Some(day(2027, 1, 3)), day(2027, 1, 4)), "dw"); // Sunday → Monday
-        // A clock set back: count it as new rather than never again.
-        assert_eq!(active_flags(Some(wed + 5), wed), "dwm");
+    fn no_upstream_updater_in_personal_build() {
+        assert!(!super::supported());
+        assert!(matches!(super::fetch_required(), Err(super::Error::Unsupported)));
     }
 
     use super::{backoff, drop_newer, every, stale, toast_due, woke, EVERY, LOOK_EVERY, download_verified, newer, newest_staged, offers, part_name, policy_comment, required_version, signed, stage_package, tidy_in, uncached, validate, verified, verify_policy, Manifest, Policy};

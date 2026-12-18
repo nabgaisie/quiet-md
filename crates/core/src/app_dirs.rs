@@ -20,7 +20,7 @@ pub fn portable() -> Option<PathBuf> {
 }
 
 /// The system's local app data (`dirs::data_local_dir`), or the portable `data`.
-pub fn data_local() -> Option<PathBuf> { portable().or_else(dirs::data_local_dir) }
+pub fn data_local() -> Option<PathBuf> { portable().or_else(|| dirs::data_local_dir().map(|p| p.join("Quiet Personal"))) }
 
 /// The system's cache folder (`dirs::cache_dir`), or the portable `data/cache`.
-pub fn cache() -> Option<PathBuf> { portable().map(|d| d.join("cache")).or_else(dirs::cache_dir) }
+pub fn cache() -> Option<PathBuf> { portable().map(|d| d.join("cache")).or_else(|| dirs::cache_dir().map(|p| p.join("Quiet Personal"))) }

@@ -505,18 +505,20 @@ pub fn sync(a: &Args, out: &mut String) -> R<()> {
                 match res { Ok(x) => json!({ "ok": true, "status": x.status, "ms": ms, "via": h.way().flatten().unwrap_or_else(|| "direct".into()) }), Err(e) => json!({ "ok": false, "error": e.to_string(), "ms": ms }) }
             };
             let quiet = probe(format!("{}/v1/status", home.base.trim_end_matches('/')));
-            let google = probe("https://oauth2.googleapis.com/".into());
             let own = home.self_hosted();
+            let google = (!own).then(|| probe("https://oauth2.googleapis.com/".into()));
+            let proxies: Vec<_> = r.proxies.iter().map(|s| proxy::display_url(s)).collect();
             let host = home.base.split("://").nth(1).unwrap_or(&home.base).trim_end_matches('/').to_string();
             // what to try when the server can't be reached: the proxy; for workers.dev, a domain of one's own
             let hint = (quiet["ok"] != true).then(|| format!("{}{}",
                 if r.proxies.is_empty() { "no proxy is in use: if the browser reaches it through a proxy, give Quiet the proxy's address (Settings › Network & Privacy › Proxy, or HTTPS_PROXY) or turn on the proxy app's TUN mode" } else { "the proxy above didn't get through: check that it is running and that it can reach the server" },
                 if host.ends_with(".workers.dev") { "; workers.dev addresses are unreliable in some regions (mainland China): add a custom domain to the Worker on Cloudflare and connect with the link's address replaced by it (or `quiet sync deploy --domain HOST`)" } else { "" }));
-            let v = json!({ "proxy": { "from": from, "proxies": r.proxies, "direct": r.direct }, "server": { "host": host, "own": own }, "quiet": quiet, "google": google, "hint": hint });
+            let v = json!({ "proxy": { "from": from, "proxies": proxies, "direct": r.direct }, "server": { "host": host, "own": own }, "quiet": quiet, "google": google, "hint": hint });
             if json_out { *out += &format!("{v}\n"); return Ok(()) }
-            *out += &format!("proxy: {from}{}\n", if r.proxies.is_empty() { String::new() } else { format!(": {}{}", r.proxies.join(", "), if r.direct { ", then direct" } else { "" }) });
+            *out += &format!("proxy: {from}{}\n", if r.proxies.is_empty() { String::new() } else { format!(": {}{}", proxies.join(", "), if r.direct { ", then direct" } else { "" }) });
             let name = if own { format!("{host} (your own server)") } else { host.clone() };
             for (name, x) in [(name, &v["quiet"]), ("oauth2.googleapis.com (Google sign-in)".into(), &v["google"])] {
+                if x.is_null() { continue }
                 *out += &if x["ok"] == true { format!("{name}: reachable via {} ({} ms)\n", x["via"].as_str().unwrap_or(""), x["ms"]) } else { format!("{name}: can't connect: {}\n", x["error"].as_str().unwrap_or("")) };
             }
             if let Some(h) = v["hint"].as_str() { *out += &format!("hint: {h}\n"); }
@@ -580,7 +582,9 @@ pub fn sync(a: &Args, out: &mut String) -> R<()> {
                     link
                 }
             };
-            let state = sync_one(&run, &link, out)?;
+            let mut text = String::new();
+            let state = sync_one(&run, &link, &mut text)?;
+            if !json_out { *out += &text; }
             if json_out { *out += &format!("{}\n", json!({ "folder": t.key, "library": link.library, "state": state })); }
             Ok(())
         }

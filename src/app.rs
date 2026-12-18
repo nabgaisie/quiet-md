@@ -53,10 +53,9 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
     use crate::settings::tr;
     vec![
         Menu {
-            name: "Quiet".into(),
+            name: "Quiet Personal".into(),
             items: vec![
                 MenuItem::action(tr("关于 Quiet", "About Quiet"), OpenAbout),
-                MenuItem::action(tr("检查更新…", "Check for Updates…"), CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action(tr("设置…", "Settings…"), OpenSettings),
                 MenuItem::separator(),
@@ -303,7 +302,6 @@ pub fn quit(cx: &mut App) {
         .map(|w| w.update(cx, |ws, _, cx| { ws.save_tabs(); ws.save_before(cx, |_, _, cx| cx.defer(quit)) }).unwrap_or(false))
         .fold(true, |ready, saved| ready & saved);
     if ready {
-        crate::usage::quitting();
         crate::devtools::mark("quitting");
         cx.quit();
     }
@@ -786,7 +784,7 @@ impl Workspace {
                     }
                     // An attachment another program wrote meanwhile: its card says so.
                     if let Some(ed) = this.editor.clone() { ed.update(cx, |e, cx| e.files_changed(cx)); }
-                    crate::update::check_if_stale(cx); crate::usage::opened(); crate::cloud::Cloud::focused(cx); cx.notify();
+                    crate::update::check_if_stale(cx); crate::cloud::Cloud::focused(cx); cx.notify();
                 }
                 else if !this.store.file_task_busy() { this.cancel_card_drag(cx); this.end_folder_drag(true, cx); this.cancel_shortcut_recording(cx); if !this.tree_writes_pending() {
                     // (a computer's window comes back to the cell being edited, which its blur keeps; a phone's app may not come back)

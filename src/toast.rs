@@ -5,7 +5,7 @@
 //! its own and split a pinned Quiet from its windows). Focus assist (勿扰) and 设置 › 系统 › 通知
 //! still decide whether it shows; it waits in the notification centre either way.
 
-const ID: &str = "com.s1dashu.quietmd";
+const ID: &str = "com.nanagaisie.quietpersonal";
 
 pub fn show(title: &str, body: &str) -> windows::core::Result<()> {
     use windows::Data::Xml::Dom::XmlDocument;

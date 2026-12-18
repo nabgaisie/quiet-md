@@ -1355,7 +1355,7 @@ impl Store {
     pub fn default_dir() -> PathBuf {
         // The web build's library lives in memory (vfs).
         if cfg!(target_family = "wasm") { return PathBuf::from("/").join(DEFAULT_NAME) }
-        Self::default_in(&Self::documents())
+        Self::documents().join("Quiet Personal")
     }
 
     /// The user's Documents, where the default library lives.

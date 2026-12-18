@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "android")))]
-const KEYCHAIN_SERVICE: &str = "quiet-mirror";
+const KEYCHAIN_SERVICE: &str = "quiet-personal-mirror";
 /// GitHub refuses files past 100 MiB; GitHub asks for no more than 6 pushes a minute.
 pub const GITHUB_MAX_FILE: u64 = 100 << 20;
 pub const MIN_INTERVAL_MS: u64 = 10_000;
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn mirrors_appends_and_starts_over_only_when_forced() {
-        let base = crate::vfs::TestDir::new("quiet-mirror");
+        let base = crate::vfs::TestDir::new("quiet-personal-mirror");
         let Some(http) = Backend::new(&base.join("srv")) else { eprintln!("no git: skipped"); return };
         std::fs::create_dir_all(base.join("srv")).unwrap();
         git(&base.join("srv"), &["init", "-q", "--bare", "m.git"]);

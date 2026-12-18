@@ -72,7 +72,7 @@ pub const HELP: &str = "quiet — read, search, edit and script a Quiet library
   quiet guide                            the full guide for agents (script API included)
   quiet guide import [--in FOLDER] [--lang zh|en]   the 开始指南 as a new folder
   quiet help COMMAND                     one command in detail
-  quiet telemetry [on|off|status]        the anonymous daily usage counts
+  quiet telemetry status                 verify usage counting is disabled
 
 Writes take --dry-run (show the diff, write nothing) and --expect-rev REV. A
 write that would change nothing fails (no_match, no_change) and writes nothing.
@@ -89,12 +89,8 @@ and errors as JSON. Exit codes: 0 done; 2 usage, bad_args; 3 not_found,
 no_match, no_change, ambiguous, bad_ref, stale_ref; 4 stale_rev, conflict; 1 the
 rest (io, confirm, exists, bad_kind…).
 
-quiet ships inside Quiet (https://quiet.md). On macOS, Settings › 连接
-Agent › 安装命令行工具 links it into ~/.local/bin (or link
-/Applications/Quiet.app/Contents/MacOS/quiet there yourself); brew install
---cask quiet-md and the Windows installer put it on the PATH; on Linux it is bin/quiet
-in the .tar.gz, and the AppImage runs it when called as quiet. The agent
-skill: npx skills add s1dashu/quiet-md.";
+Quiet Personal installs its command in ~/.local/bin on macOS.
+Run `quiet skill` for the guide bundled with this build.";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
@@ -494,7 +490,6 @@ Also shows where 快速笔记 go (the app's preference; set it in the app), and
   code_indent 4 | 2 | tab           paste formatting | text
   image_width original | 25 | 50 | 75 | 100
   image_align center | left         comments_pane always | when_needed
-and 设置 › 网络与隐私 › 发送崩溃报告 (Send crash reports): crash_reports on | off
 e.g. quiet settings --set code_wrap=on --set code_indent=2"),
     (&["assets"], "quiet assets | quiet assets clean [NAME…]
 
@@ -588,7 +583,7 @@ app; that is `quiet open`).
 
 An MCP server on stdin/stdout with two tools: `quiet` (a command line) and
 `quiet_run` (a script). For agents that speak MCP but have no shell. E.g. in
-an MCP client's settings: {\"command\": \"quiet\", \"args\": [\"mcp\"]}
+an MCP client's settings: {\"command\": \"quiet-personal\", \"args\": [\"mcp\"]}
 
   quiet mcp --app [--web DIR] [--library DIR]
 
@@ -597,12 +592,12 @@ Also Quiet itself in the agent's side panel (Codex's MCP Apps): the tools
 the page `ui://quiet/panel` and each document as `quiet://doc/PATH`. The page
 edits the real files through a server on 127.0.0.1 (a random port, a token of
 its own), which takes the same write lock as the app. DIR: the web build
-(else QUIET_WEB_DIR, else ../Resources/web beside this program, else the copy
-fetched once per version from download.quiet.md, ~11 MB).
+(else QUIET_WEB_DIR, else ../Resources/web beside this program, else an existing cached copy).
+The personal build does not fetch the panel automatically.
 
   quiet mcp --fetch-web
 
-Fetches that copy now, if it isn't here yet, and prints its folder."),
+Fetches the upstream panel from download.quiet.md if needed. Only use a trusted build with your notes."),
     (&["folders"], "quiet folders [ls] | quiet folders add PATH [--force] | quiet folders remove NAME|PATH|KEY
 quiet folders rename NAME|PATH|KEY NEW | quiet folders order NAME|KEY…
 
@@ -809,22 +804,12 @@ read-only (macOS: locked) for other programs. `ls --json` says `locked`.
 
   quiet lock 工作/合同
   quiet unlock 工作/"),
-    (&["telemetry"], "quiet telemetry [on|off|status]
-
-quiet counts how often its commands run: per day, how many ran and failed and
-which commands (by name), under a random id for this computer. Never the
-library, documents, titles or arguments. Finished days are sent once a day to
-telemetry.quiet.md, with quiet's version and the system (macos/windows, arm or
-x86). `status` shows what is kept and waiting; `off` stops it and forgets the
-id. Nothing is counted while DO_NOT_TRACK or QUIET_NO_TELEMETRY is set, in CI,
-or while Settings › General › Anonymous usage statistics (设置 › 通用 › 匿名使用统计)
-is off in Quiet (untouched, it follows Check for updates automatically)."),
+    (&["telemetry"], "quiet telemetry status\nUsage counting is disabled in Quiet Personal."),
     (&["guide", "skill"], "quiet guide
 quiet guide import [--in FOLDER] [--lang zh|en]
 
 The full guide for agents: addressing, every command, the script API,
-examples. It matches this quiet; the agent skill (npx skills add
-s1dashu/quiet-md) carries the same guide as its reference.
+examples. It matches this build.
 
 `guide import` is Settings › About › Import the latest guide (设置 › 关于 ›
 导入最新的开始指南): the Getting started guide (开始指南) that comes with this

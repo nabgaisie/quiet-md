@@ -30,7 +30,7 @@ pub const BATCH_FILES: usize = if cfg!(test) { 50 } else { 500 };
 /// … or this many bytes.
 pub const BATCH_BYTES: u64 = 200 * 1024 * 1024;
 #[cfg(not(target_family = "wasm"))]
-const KEYCHAIN_SERVICE: &str = "md.quiet.cloud";
+const KEYCHAIN_SERVICE: &str = "com.nanagaisie.quietpersonal.cloud";
 /// A folder that is end-to-end encrypted, on a device without the account's keys.
 pub const LOCKED: &str = "this folder is end-to-end encrypted: unlock it on this device (pair it with another device, or enter the recovery key)";
 /// How long the service keeps a pairing open from when it is made (cloud/api/src/keys.ts `PAIR_MS`).
@@ -493,6 +493,14 @@ impl Home {
     #[cfg(target_family = "wasm")]
     fn entry_for(&self, account: &str) -> Option<WebKeychain> { (account.ends_with("/e2ee") && WEB_KEEP.with(|k| k.borrow().is_some())).then(|| WebKeychain(account.into())) }
 
+    // The installed Mac app must never fall back to secrets on disk if Keychain is locked.
+    fn require_keychain_write(&self) -> Result<()> {
+        if cfg!(target_os = "macos") && self.keychain { return Err(Error::Locked("Unlock Keychain and try again".into())) }
+        Ok(())
+    }
+
+    fn requires_encryption(&self) -> bool { self.load().user.is_some_and(|user| user.plan == "self") }
+
     /// The Cloudflare API token the person's own server was deployed with (desktop), kept beside its
     /// session (keychain `cloudflare@<host>`, else the file `cloudflare`), for upgrading it later.
     #[cfg(not(target_family = "wasm"))]
@@ -504,6 +512,7 @@ impl Home {
     #[cfg(not(target_family = "wasm"))]
     pub fn set_cloudflare_token(&self, token: &str) -> Result<()> {
         if let Some(e) = self.entry_for(&format!("cloudflare@{}", host(&self.base))) && e.set_password(token).is_ok() { return Ok(()) }
+        self.require_keychain_write()?;
         let p = self.dir().join("cloudflare");
         if let Some(d) = p.parent() { crate::vfs::create_dir_all(d).map_err(|e| local(d, e))? }
         crate::store::write_atomic(&p, token.as_bytes()).map_err(|e| local(&p, e))?;
@@ -537,6 +546,7 @@ impl Home {
     /// Secret Service), in a file only this user can read.
     pub fn set_token(&self, token: &str) -> Result<()> {
         if let Some(e) = self.entry() && e.set_password(token).is_ok() { let _ = crate::vfs::remove_file(self.token_file()); return Ok(()) }
+        self.require_keychain_write()?;
         let p = self.token_file();
         if let Some(d) = p.parent() { crate::vfs::create_dir_all(d).map_err(|e| local(d, e))? }
         write_private(&p, token.as_bytes())
@@ -564,6 +574,7 @@ impl Home {
     fn keep(&self, k: &KeptKeys) -> Result<()> {
         let text = zeroize::Zeroizing::new(serde_json::to_string(k).expect("encodes"));
         if let Some(e) = self.keys_entry() && e.set_password(&text).is_ok() { let _ = crate::vfs::remove_file(self.device_keys_file()); return Ok(()) }
+        self.require_keychain_write()?;
         let p = self.device_keys_file();
         if let Some(d) = p.parent() { crate::vfs::create_dir_all(d).map_err(|e| local(d, e))? }
         write_private(&p, text.as_bytes())
@@ -1131,6 +1142,7 @@ impl Run<'_> {
     pub fn remote(&self, library: &str) -> Result<QuietCloud> {
         let s = Session { base: self.home.base.clone(), token: self.token.clone(), device_id: self.device.id.clone(), device_name: self.device.name.clone(), app: self.app.clone() };
         let c = QuietCloud::new(self.http.clone(), s, library).with_cache(self.home.objects(&self.user)).with_stop(self.stop.clone());
+        if self.home.requires_encryption() && !self.home.is_encrypted(library) { return Err(Error::Locked("This server requires an encrypted folder".into())) }
         let c = if self.home.is_encrypted(library) { c.with_vault(self.home.vault(&self.api(), library)?).with_floor(self.home.floor(library)) } else { c };
         // Contents fetched ahead waiting (a browser's step): taken first, and nothing fetched ahead
         // here besides; none (a computer, a phone): the next batch is fetched while one is written.
@@ -1262,7 +1274,10 @@ pub fn migration_due(home: &Home, api: &Api, link: &Link) -> bool {
 /// Library `id` is called `name` now: an encrypted one's name goes sealed (`meta`), never as text
 /// (cloud-sec-review finding 14).
 pub fn rename_library(home: &Home, api: &Api, id: &str, name: &str) -> Result<Library> {
-    if !home.is_encrypted(id) { return api.rename(id, name) }
+    if !home.is_encrypted(id) {
+        if home.requires_encryption() { return Err(Error::Locked(LOCKED.into())) }
+        return api.rename(id, name)
+    }
     let u = home.unlocked(api)?.ok_or_else(|| Error::Locked(LOCKED.into()))?;
     let v = home.vault(api, id)?;
     let meta = u.lock().unwrap().seal_name(&v, name);
@@ -1271,7 +1286,11 @@ pub fn rename_library(home: &Home, api: &Api, id: &str, name: &str) -> Result<Li
 
 /// A new library named `name`: end-to-end encrypted when [`encrypt_new`] says so.
 pub fn create_library(home: &Home, api: &Api, name: &str) -> Result<Library> {
-    if !encrypt_new(home, api) { return api.create(name) }
+    if !encrypt_new(home, api) {
+        if home.requires_encryption() || home.e2ee_mode(api) == "default" { return Err(Error::Locked(LOCKED.into())) }
+        return api.create(name)
+    }
+    if home.device_keys().is_none() { return Err(Error::Locked(LOCKED.into())) }
     let u = home.unlocked(api)?.ok_or_else(|| Error::Locked(LOCKED.into()))?;
     let (l, _) = api.create_encrypted(&u.lock().unwrap(), name)?;
     home.update(|c| c.encrypted.insert(l.id.clone()))?;

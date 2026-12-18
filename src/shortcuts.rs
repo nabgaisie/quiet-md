@@ -7,11 +7,11 @@ pub struct Shortcuts { base: Vec<KeyBinding>, custom: BTreeMap<String, String> }
 impl Global for Shortcuts {}
 fn path() -> std::path::PathBuf { crate::store::Store::settings_dir().join("shortcuts.json") }
 /// The system-wide quick note hotkey unless the user picked another.
-pub const GLOBAL_DEFAULT: &str = "alt-space";
+pub const GLOBAL_DEFAULT: &str = "";
 pub fn global_key() -> String { saved("global").unwrap_or_else(|| GLOBAL_DEFAULT.into()) }
 /// 打开上次使用的文档 from anywhere: its id in the shortcuts file, and its default. Empty: off.
 pub const LAST_ID: &str = "global-last";
-pub const LAST_DEFAULT: &str = "cmd-alt-space";
+pub const LAST_DEFAULT: &str = "";
 pub fn last_key() -> String { saved(LAST_ID).unwrap_or_else(|| LAST_DEFAULT.into()) }
 /// 显示 / 隐藏 Quiet from anywhere (#408): its id in the shortcuts file; no key until one is set.
 pub const TOGGLE_ID: &str = "global-toggle";

@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> This is a personal fork based on **Quiet 0.2.13**. The `personal` branch retains end-to-end encryption support and fixes Cloudflare region selection for self-hosted sync. Download buttons below point to upstream builds. See [Maintaining the personal fork](docs/PERSONAL_FORK.md) before building or updating.
+> **Quiet Personal** is a personal macOS fork based on Quiet 0.2.13. It keeps end-to-end encryption, fixes Cloudflare deployment from Ghana, and disables usage reporting, crash uploads and automatic updates. Follow the [personal build and maintenance guide](docs/PERSONAL_FORK.md). Download links and installation instructions below refer to the upstream app.
 
 <h1 align="center">Quiet</h1>
 

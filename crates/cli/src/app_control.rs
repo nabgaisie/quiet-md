@@ -210,6 +210,7 @@ fn launch(url: &str) -> R<()> {
         // `start` is cmd's, and cmd reads `&` in the link as a second command: the URL handler instead.
         else if cfg!(windows) { let mut c = std::process::Command::new("rundll32"); c.arg("url.dll,FileProtocolHandler"); c }
         else { std::process::Command::new("xdg-open") };
+    if cfg!(target_os = "macos") { cmd.args(["-b", "com.nanagaisie.quietpersonal"]); }
     let o = cmd.arg(url).output().map_err(|e| fail("launch", format!("could not hand the link to the system: {e}")))?;
     if !o.status.success() {
         return Err(fail("launch", format!("the system could not open the link: {}", String::from_utf8_lossy(&o.stderr).trim())).hint("is Quiet installed? Its installer registers quietmd:// links"));

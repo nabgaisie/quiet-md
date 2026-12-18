@@ -173,6 +173,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const b = await body<NewLibrary>(req);
     // An encrypted library (cloud-e2ee.md §7): no name, its sealed `meta` and its key boxes instead.
     const sealed = b.enc === "x1";
+    if (env.MODE === "selfhost" && env.E2EE === "default" && !sealed) fail("forbidden", "This server requires end-to-end encryption");
     if (b.enc !== undefined && b.enc !== "none" && !sealed) fail("bad_request", "enc");
     if (sealed && (!e2ee(env) || !seals)) fail("upgrade_required", "end-to-end encryption isn't available here");
     const name = sealed ? "" : typeof b.name === "string" ? b.name.trim().slice(0, 255) : "";

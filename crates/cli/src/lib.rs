@@ -21,7 +21,6 @@ mod session;
 mod sync;
 mod table_schema;
 mod tables;
-mod usage;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod window;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -551,21 +550,17 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
 /// The command line after the program's name: `quiet` itself (src/main.rs), or the app's binary
 /// run as `quiet` (a link of that name on macOS, `quiet_md --cli` from quiet.exe on Windows).
 pub fn main(mut raw: Vec<String>) -> ! {
-    // `usage::count` restarts whichever binary this is with `--cli` first.
     if raw.first().map(String::as_str) == Some("--cli") { raw.remove(0); }
     // Titles sort as the app lists them, in its interface language (拼音 in 简体中文).
     fdl_core::natural::set_language(&library::app_language());
     let json_out = wants_json(&raw);
-    if raw.first().map(String::as_str) == Some("__send-usage") { std::process::exit(usage::send()); }
-    if raw.first().map(String::as_str) == Some("mcp") { usage::count("mcp", true); std::process::exit(mcp::serve(raw[1..].to_vec())); }
-    let name = usage::name(&raw);
+    if raw.first().map(String::as_str) == Some("mcp") { std::process::exit(mcp::serve(raw[1..].to_vec())); }
     // Who writes: a script, or the CLI in whichever agent runs it (a page open in Quiet whose save
     // merges this change names it).
     let kind = if raw.first().map(String::as_str) == Some("run") { fdl_core::provenance::ActorKind::Script } else { fdl_core::provenance::ActorKind::Cli };
     fdl_core::provenance::set_actor(fdl_core::provenance::Actor::cli(kind));
     let mut out = String::new();
     let r = execute(raw, Input(None), &mut out);
-    usage::count(&name, r.is_ok());
     print!("{out}");
     if let Err(e) = r {
         if json_out { eprintln!("{}", e.json()); } else { eprintln!("{}", e.text()); }
@@ -587,9 +582,16 @@ pub fn execute(raw: Vec<String>, input: Input, out: &mut String) -> R<()> {
     r
 }
 
+// Only adapt built-in instructions. The original command points to a different library.
+fn instructions(text: &str) -> String {
+    if !std::env::args_os().next().is_some_and(|exe| std::path::Path::new(&exe).file_stem().is_some_and(|n| n == "quiet-personal")) { return text.into() }
+    let body = text.replace("quiet ", "quiet-personal ").replace(".quiet-personal ", ".quiet ");
+    if text == GUIDE { body.replacen("# quiet:", "# quiet-personal:", 1).replace("`quiet`", "`quiet-personal`") } else { body }
+}
+
 fn run(a: &mut Args, mut input: Input, out: &mut String) -> R<()> {
     if a.pos.is_empty() {
-        *out += &if a.has("version") { format!("quiet {}\n", env!("CARGO_PKG_VERSION")) } else { format!("{}\n", help::HELP) };
+        *out += &if a.has("version") { instructions(&format!("quiet {}\n", env!("CARGO_PKG_VERSION"))) } else { instructions(&format!("{}\n", help::HELP)) };
         return Ok(());
     }
     let cmd = a.pos.remove(0);
@@ -597,11 +599,17 @@ fn run(a: &mut Args, mut input: Input, out: &mut String) -> R<()> {
         return Err(fail("usage", "--seq-auto / --no-seq-auto apply to `quiet set` only").hint("quiet set DOC#REF --seq-auto turns a heading's numbering on"));
     }
     match cmd.as_str() {
-        "help" => { *out += &help::of(a.pos.first().map(String::as_str))?; return Ok(()); }
+        "help" => { *out += &instructions(&help::of(a.pos.first().map(String::as_str))?); return Ok(()); }
         // `guide import`: a write like the others, below.
-        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => { *out += GUIDE; return Ok(()); }
-        "version" => { *out += &format!("quiet {}\n", env!("CARGO_PKG_VERSION")); return Ok(()); }
-        "telemetry" => { *out += &usage::command(a.pos.first().map(String::as_str))?; return Ok(()); }
+        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => { *out += &instructions(GUIDE); return Ok(()); }
+        "version" => { *out += &instructions(&format!("quiet {}\n", env!("CARGO_PKG_VERSION"))); return Ok(()); }
+        "telemetry" => {
+            if !matches!(a.pos.first().map(String::as_str), None | Some("off" | "status")) {
+                return Err(fail("usage", "usage counting is disabled in Quiet Personal"));
+            }
+            *out += "usage counting: off (disabled in Quiet Personal)\n";
+            return Ok(());
+        }
         _ if a.has("help") => { *out += &help::of(Some(&cmd))?; return Ok(()); }
         // The sidebar's list, which may be empty: no library to open first.
         "folders" => return app_control::folders(a, out),

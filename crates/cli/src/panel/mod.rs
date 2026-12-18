@@ -47,9 +47,9 @@ fn token() -> String { uuid::Uuid::new_v4().simple().to_string() }
 /// Start the HTTP server and the rescans. `args`: `quiet mcp`'s; `library`: its `--library DIR` for every call.
 pub fn start(args: &[String], library: &[String]) -> std::io::Result<Arc<Panel>> {
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    // Given; else the one fetched from download.quiet.md for this API (web.rs), started now so the panel finds it ready.
+    // Require a local panel rather than fetching upstream code on startup.
     let web = opt("--web").map(PathBuf::from).or_else(|| std::env::var_os("QUIET_WEB_DIR").map(PathBuf::from));
-    if web.is_none() { web::start(); }
+    let web = Some(web.or_else(web::ready).ok_or_else(|| std::io::Error::other("Provide a local panel with --web or QUIET_WEB_DIR"))?);
     // As `Session::open` finds them: `--library DIR` alone, else the app's list (`QUIET_MD_HOME`, `QUIET_MD_FOLDERS`).
     let tops: Vec<(String, PathBuf)> = match library.get(1) {
         Some(d) => vec![("library".into(), std::path::absolute(d).unwrap_or_else(|_| PathBuf::from(d)))],

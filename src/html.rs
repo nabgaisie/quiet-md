@@ -529,7 +529,7 @@ fn data_uri(src: &str) -> Option<String> {
             None => (crate::store::image_path(src).filter(|p| p.fs_is_file()).and_then(read), false),
         }
     };
-    let Some(bytes) = bytes else { return remote.then(|| src.replace('"', "%22")) };
+    let Some(bytes) = bytes else { return (remote && crate::settings::prefs().remote_images).then(|| src.replace('"', "%22")) };
     let svg = |b: &[u8]| { let h = String::from_utf8_lossy(&b[..b.len().min(512)]); let h = h.trim_start_matches('\u{feff}').trim_start(); h.starts_with("<svg") || h.starts_with("<?xml") && h.contains("<svg") };
     let mime = match image::guess_format(&bytes) {
         Ok(f) => f.to_mime_type(),

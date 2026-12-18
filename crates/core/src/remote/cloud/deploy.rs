@@ -73,7 +73,7 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn new(version: &str) -> Options { Options { name: "quiet-sync".into(), account: None, storage: Storage::Auto, region: None, domain: None, quota: None, version: version.into() } }
+    pub fn new(version: &str) -> Options { Options { name: "quiet-personal".into(), account: None, storage: Storage::Auto, region: None, domain: None, quota: None, version: version.into() } }
 }
 
 /// The steps, for a progress list.
@@ -323,7 +323,7 @@ pub fn deploy(http: &dyn Http, token: &str, o: &Options, step: &dyn Fn(Step)) ->
     let mut bindings = vec![json!({ "type": "d1", "name": "DB", "id": db })];
     bindings.extend(DO_BINDINGS.iter().map(|(n, c)| json!({ "type": "durable_object_namespace", "name": n, "class_name": c })));
     if r2 { bindings.push(json!({ "type": "r2_bucket", "name": "OBJECTS", "bucket_name": bucket })) }
-    bindings.extend([plain("MODE", "selfhost"), plain("SERVER_VERSION", &o.version), plain("LOCATION_HINT", &region), plain("QUOTA_BYTES", &o.quota.unwrap_or_else(|| default_quota(storage)).to_string())]);
+    bindings.extend([plain("MODE", "selfhost"), plain("E2EE", "default"), plain("ALLOWED_ORIGINS", ""), plain("SERVER_VERSION", &o.version), plain("LOCATION_HINT", &region), plain("QUOTA_BYTES", &o.quota.unwrap_or_else(|| default_quota(storage)).to_string())]);
     bindings.push(json!({ "type": "secret_text", "name": "QUIET_KEY", "text": key }));
     cf.upload(&acc, &name, bindings, tag.flatten().as_deref())?;
 
@@ -456,7 +456,7 @@ mod tests {
                 ("GET", "/accounts?per_page=50") => ok(json!([{ "id": "acc1", "name": "Han's Account" }])),
                 ("GET", "/accounts/acc1/workers/subdomain") => if *self.sub.lock().unwrap() { ok(json!({ "subdomain": "han" })) } else { fail(404, 10007) },
                 ("PUT", "/accounts/acc1/workers/subdomain") => { *self.sub.lock().unwrap() = true; ok(json!({ "subdomain": "han" })) }
-                ("GET", "/accounts/acc1/workers/domains") => ok(json!([{ "hostname": "sync.example.com", "service": "quiet-sync", "zone_name": "example.com" }])),
+                ("GET", "/accounts/acc1/workers/domains") => ok(json!([{ "hostname": "sync.example.com", "service": "quiet-personal", "zone_name": "example.com" }])),
                 ("GET", p) if p.starts_with("/accounts/acc1/d1/database?name=") => ok(json!(self.dbs.lock().unwrap().iter().map(|n| json!({ "name": n, "uuid": format!("db-{n}") })).collect::<Vec<_>>())),
                 ("POST", "/accounts/acc1/d1/database") => {
                     let b: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
@@ -499,7 +499,7 @@ mod tests {
         let steps = Mutex::new(vec![]);
         let d = deploy(&cf, "tok", &Options::new("0.2.4"), &|s| steps.lock().unwrap().push(s)).unwrap();
         assert_eq!(*steps.lock().unwrap(), Step::ALL.to_vec());
-        assert_eq!(d.connection.base, "https://quiet-sync.han.workers.dev");
+        assert_eq!(d.connection.base, "https://quiet-personal.han.workers.dev");
         assert!(d.connection.secret.starts_with("qk_") && d.connection.secret.len() == 55);
         assert_eq!((d.storage.as_str(), d.region.as_str()), ("do", "apac"));
         assert_eq!(cf.creates.lock().unwrap()[0]["primary_location_hint"], "apac");
@@ -509,8 +509,10 @@ mod tests {
         assert!(meta["migrations"].get("old_tag").is_none());
         let b = meta["bindings"].as_array().unwrap();
         let by = |n: &str| b.iter().find(|x| x["name"] == n).unwrap().clone();
-        assert_eq!(by("DB")["id"], "db-quiet-sync");
+        assert_eq!(by("DB")["id"], "db-quiet-personal");
         assert_eq!(by("MODE")["text"], "selfhost");
+        assert_eq!(by("E2EE")["text"], "default");
+        assert_eq!(by("ALLOWED_ORIGINS")["text"], "");
         assert_eq!(by("QUOTA_BYTES")["text"], (4u64 << 30).to_string());
         assert_eq!(by("QUIET_KEY")["text"], d.connection.secret);
         assert_eq!(by("BLOBS")["class_name"], "Blobs");
@@ -527,8 +529,8 @@ mod tests {
             let d = deploy(&cf, "tok", &Options::new("0.2.13"), &|_| {}).unwrap();
             assert_eq!(d.region, region);
             assert_eq!(*cf.creates.lock().unwrap(), [
-                json!({ "name": "quiet-sync" }),
-                json!({ "name": "quiet-sync-objects" }),
+                json!({ "name": "quiet-personal" }),
+                json!({ "name": "quiet-personal-objects" }),
             ]);
             let scripts = cf.scripts.lock().unwrap();
             let bindings = scripts[0].2["bindings"].as_array().unwrap();
@@ -553,11 +555,11 @@ mod tests {
         // One database, made once; the second upload has no migration (the tag is there).
         assert_eq!(cf.dbs.lock().unwrap().len(), 1);
         assert!(cf.scripts.lock().unwrap()[0].2.get("migrations").is_none());
-        upgrade(&cf, "tok", None, "quiet-sync", "0.3.0").unwrap();
+        upgrade(&cf, "tok", None, "quiet-personal", "0.3.0").unwrap();
         let s = cf.scripts.lock().unwrap();
         let b = s[0].2["bindings"].as_array().unwrap();
         assert!(b.iter().any(|x| x["name"] == "SERVER_VERSION" && x["text"] == "0.3.0"));
-        assert!(b.iter().any(|x| x["name"] == "OBJECTS" && x["bucket_name"] == "quiet-sync-objects"));
+        assert!(b.iter().any(|x| x["name"] == "OBJECTS" && x["bucket_name"] == "quiet-personal-objects"));
         // The key stays as it was: not sent, kept.
         assert!(!b.iter().any(|x| x["type"] == "secret_text"));
         assert_eq!(s[0].2["keep_bindings"], json!(["secret_text"]));
@@ -569,14 +571,14 @@ mod tests {
         let mut o = Options::new("1");
         o.name = "Bad name!".into();
         assert!(deploy(&cf, "tok", &o, &|_| {}).is_err());
-        o.name = "quiet-sync".into();
+        o.name = "quiet-personal".into();
         o.region = Some("mars".into());
         assert!(deploy(&cf, "tok", &o, &|_| {}).is_err());
         assert_eq!(region_of("CN"), "apac");
         assert_eq!(region_of("DE"), "weur");
         assert_eq!(region_of("US"), "enam");
         assert!(older("0.2.3", "0.2.4") && !older("0.2.4", "0.2.4") && !older("0.3.0", "0.2.4") && older("button", "0.2.4"));
-        assert_eq!(worker_name("https://quiet-sync.han.workers.dev").as_deref(), Some("quiet-sync"));
+        assert_eq!(worker_name("https://quiet-personal.han.workers.dev").as_deref(), Some("quiet-personal"));
         assert_eq!(worker_name("https://sync.example.com"), None);
         assert!(token_page().starts_with("https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys="));
         // What the app picks up off the clipboard while Cloudflare's token page is open.
@@ -590,10 +592,10 @@ mod tests {
     fn recovers_a_key_with_the_account_token() {
         let cf = FakeCf::default();
         // nothing deployed: no Worker to find
-        assert!(matches!(recover(&cf, "tok", "https://quiet-sync.han.workers.dev"), Err(Error::NotFound(_))));
+        assert!(matches!(recover(&cf, "tok", "https://quiet-personal.han.workers.dev"), Err(Error::NotFound(_))));
         let d = deploy(&cf, "tok", &Options::new("0.2.8"), &|_| {}).unwrap();
         cf.sql.lock().unwrap().clear();
-        for base in ["https://quiet-sync.han.workers.dev/", "https://SYNC.example.com"] {
+        for base in ["https://quiet-personal.han.workers.dev/", "https://SYNC.example.com"] {
             let c = recover(&cf, "tok", base).unwrap();
             assert_eq!(c.base, base.trim_end_matches('/'));
             assert!(c.secret.starts_with("qk_") && c.secret != d.connection.secret);
@@ -602,6 +604,6 @@ mod tests {
             assert!(sql.iter().any(|q| q.contains(&format!("('key_hash', '{hash}')")) && !q.contains(&c.secret)), "only the key's hash goes to the database");
         }
         // another account's workers.dev address isn't this one's
-        assert!(recover(&cf, "tok", "https://quiet-sync.someone.workers.dev").is_err());
+        assert!(recover(&cf, "tok", "https://quiet-personal.someone.workers.dev").is_err());
     }
 }

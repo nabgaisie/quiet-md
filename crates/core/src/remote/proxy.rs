@@ -103,6 +103,12 @@ pub fn resolve() -> Route {
 
 /// `127.0.0.1:7890` → `http://127.0.0.1:7890`; a URL as it is (`socks5://…` becomes
 /// `socks5h://…`: the proxy resolves the name, which may not resolve here).
+pub fn display_url(s: &str) -> String {
+    let Some((scheme, address)) = s.split_once("://") else { return "proxy".into() };
+    let host = address.split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default();
+    format!("{scheme}://{host}")
+}
+
 pub fn url_of(p: &str) -> String {
     let p = p.trim();
     match p.split_once("://") {

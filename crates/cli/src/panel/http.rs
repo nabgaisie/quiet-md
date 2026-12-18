@@ -155,7 +155,7 @@ fn route(panel: &Panel, req: &Req) -> Reply {
         "/boot" => json_reply(&panel.boot()),
         // the web build being fetched (web.rs): how far it has got; `/web-retry` after a failure
         "/web-status" => json_reply(&if panel.web.is_some() { json!({ "state": "ready" }) } else { super::web::status() }),
-        "/web-retry" => { super::web::start(); json_reply(&super::web::status()) }
+        "/web-retry" => json_reply(&json!({ "state": "ready" })),
         "/snapshot" => { let (b, n) = m.snapshot(); bytes(b, n) }
         "/changes" => { let (b, n) = m.changes(c, since, Duration::from_secs(25)); bytes(b, n) }
         "/fs/read" => Reply { status: 200, ctype: "application/octet-stream", headers: vec![], body: m.read(need("p")?)? },
