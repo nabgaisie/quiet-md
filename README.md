@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> This is a personal fork based on **Quiet 0.2.13**. The `personal` branch retains end-to-end encryption support and fixes Cloudflare region selection for self-hosted sync. Download buttons below point to upstream builds. See [Maintaining the personal fork](docs/PERSONAL_FORK.md) before building or updating.
+
 <h1 align="center">Quiet</h1>
 
 <p align="center">
