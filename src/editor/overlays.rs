@@ -408,14 +408,17 @@ impl Editor {
         let mut out = vec![];
         if self.read_only {
             // Only the right-click menu's 复制 / 全选.
-            if let Some(Menu::Ctx { pos, kind: kind @ CtxKind::ReadOnly { .. }, sub }) = self.menu.clone() {
-                out.extend(self.ctx_menu(pos, kind, sub, cx));
+            match self.menu.clone() {
+                Some(Menu::Ctx { pos, kind: kind @ CtxKind::ReadOnly { .. }, sub }) => out.extend(self.ctx_menu(pos, kind, sub, cx)),
+                Some(Menu::OpenLink { pos, to }) => out.extend(self.open_link_menu(pos, to, cx)),
+                _ => {}
             }
             out.extend(self.touch_layers(window, cx));
             return out;
         }
         let menu_el = match self.menu.clone() {
             Some(Menu::Ctx { pos, kind, sub }) => self.ctx_menu(pos, kind, sub, cx),
+            Some(Menu::OpenLink { pos, to }) => self.open_link_menu(pos, to, cx),
             Some(Menu::OrderedNumber { block, pos, edit, depth }) => self.ordered_number_menu(block, pos, edit, depth, cx),
             Some(Menu::Block { block, sub }) => self.block_menu(block, sub, window, cx),
             Some(Menu::Link { block, range, only_link }) => self.link_panel(block, range, only_link, window, cx),
@@ -463,7 +466,7 @@ impl Editor {
         match &self.menu {
             // A right-click menu brings no handle: the pointer is not there
             // to drag anything.
-            Some(Menu::Ctx { .. }) => None,
+            Some(Menu::Ctx { .. } | Menu::OpenLink { .. }) => None,
             // Touch: only where the margin has room for it, never over the text.
             Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) => Some(*block).filter(|id| !self.touch.on || self.handle_fits(*id)),
             // No hover on a touch screen: the block a tap was in.
@@ -1498,19 +1501,26 @@ impl Editor {
             .pb(px(8.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child({
-                // A long source scrolls (#516): it was cut off at 500 with no way to its end.
+                // A long source scrolls (#516): it was cut off at 500 with no way to its end. The box
+                // doesn't scroll itself, a box inside it does (#814): the focus halo is a child of the box,
+                // and as a child of the scrolling one it made a one-line source overflow by 24pt and scroll
+                // up out of sight as it was typed, its corners showing as grey patches.
                 let h = crate::design::scroll::handle("equation-input");
-                Textarea::new("equation-input")
+                let g = crate::design::geo();
+                Textarea::new("equation-input-box")
                     .focused(focused)
-                    .max_h(px(500.))
-                    .overflow_y_scroll()
-                    .track_scroll(&h)
                     .relative()
                     .flex()
-                    // the field keeps its own height (stretched to the box, it had nothing to scroll)
-                    .items_start()
-                    .child(self.eq_field.clone())
-                    .child(crate::design::scroll::bar("equation-input", &h, crate::design::geo().area_r))
+                    .child(div().id("equation-input")
+                        .flex_1()
+                        .max_h(px(500. - 2. * g.area_py - 2.))
+                        .overflow_y_scroll()
+                        .track_scroll(&h)
+                        .flex()
+                        // the field keeps its own height (stretched to the box, it had nothing to scroll)
+                        .items_start()
+                        .child(self.eq_field.clone()))
+                    .child(crate::design::scroll::bar("equation-input", &h, g.area_r))
             })
             .child(
                 div()

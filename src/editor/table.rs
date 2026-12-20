@@ -735,7 +735,7 @@ impl R<'_> {
         let caret_in = !ed.core.in_block_mode() && ed.core.cell_of(ed.core.sel.head.block).is_some_and(|c| c.0 == id);
         // The whole table selected as a block (or inside a text range).
         let whole = self.selected.contains(&id)
-            || (!ed.core.in_block_mode() && !ed.core.sel.is_collapsed() && ed.core.atomic_selected(id, &self.units));
+            || (!ed.core.in_block_mode() && !ed.core.sel.is_collapsed() && ed.core.atomic_selected_by(id, || self.units()));
         let active = !ed.read_only && (whole || (self.focused && caret_in) || sel.is_some() || busy || insert.is_some() || (ed.hover == Some(id) && !ed.dragging));
         let key = |kind: u64, i: usize| id.0.wrapping_mul(1 << 24).wrapping_add(kind * (1 << 20) + i as u64);
         let x_of = |c: usize| widths[..c].iter().sum::<f32>();
@@ -1212,6 +1212,21 @@ mod tests {
     use super::{BAR, STICKY_TOP, col_insert_zone, sticky_clip_bounds};
     use crate::model::Table;
     use gpui::{Bounds, point, px};
+
+    /// ⇧ + a mouse wheel over a wide table scrolls it sideways, the page not up or down (user report,
+    /// 2026-12-20: the platform reports the wheel as vertical, so neither the table's scroller nor the
+    /// page took it as sideways); a trackpad's swipe and a plain wheel stay as they were.
+    #[test]
+    fn shift_and_a_mouse_wheel_scroll_sideways() {
+        use gpui::{Modifiers, ScrollDelta, ScrollEvent};
+        let ev = |delta, shift| ScrollEvent { delta, modifiers: Modifiers { shift, ..Default::default() }, ..Default::default() };
+        let lines = |d: ScrollDelta| match d { ScrollDelta::Lines(p) => Some((p.x, p.y)), _ => None };
+        assert_eq!(lines(ev(ScrollDelta::Lines(point(0., -3.)), true).scroll_delta()), Some((-3., 0.)));
+        assert_eq!(lines(ev(ScrollDelta::Lines(point(0., -3.)), false).scroll_delta()), Some((0., -3.)));
+        // a mouse that scrolls sideways itself (or a platform that turned it) is left alone
+        assert_eq!(lines(ev(ScrollDelta::Lines(point(-3., 0.)), true).scroll_delta()), Some((-3., 0.)));
+        assert!(matches!(ev(ScrollDelta::Pixels(point(px(0.), px(-40.))), true).scroll_delta(), ScrollDelta::Pixels(p) if p.x == px(0.) && p.y == px(-40.)));
+    }
 
     #[test]
     fn sticky_clip_bounds_keeps_lines_within_visible_table() {

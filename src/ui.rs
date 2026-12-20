@@ -412,7 +412,11 @@ fn tip_with(el: Stateful<Div>, side: TipSide, label: impl Fn(&mut Window) -> Opt
             {
                 let tip = window.use_keyed_state("focus-tip", cx, |_, _| Tooltip { label: text.clone(), anchor: Some(b), origin: Point::default(), side });
                 tip.update(cx, |t, _| { t.label = text; t.anchor = Some(b); });
-                window.defer_draw(tip.into_any_element(), Point::default(), 30, None);
+                // laid out before it is handed over: `defer_draw` only prepaints and paints (as
+                // `deferred` lays its child out first); one never laid out panics there
+                let mut el = tip.into_any_element();
+                el.layout_as_root(AvailableSpace::min_size(), window, cx);
+                window.defer_draw(el, Point::default(), 30, None);
             }
         }, |_, _, _, _| {}).absolute().inset_0())
             .capture_any_mouse_down(move |_, _, _| TIP_PRESSED.set(press.get()))

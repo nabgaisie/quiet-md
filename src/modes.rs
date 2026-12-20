@@ -114,7 +114,7 @@ fn row(title: impl Into<SharedString>, glyph: Option<&'static str>, keys: AnyEle
 /// A sequence (`# 空格`, `- 空格 或 * 空格`, `⌘C / ⌘X / ⌘V`): each way to type it a `Kbd`, the
 /// language's "or" (as the translated string has it) or the / between. The 键盘快捷键 rows
 /// go without the keyboard glyph, as the ones above them.
-fn seq(keys: &'static str) -> AnyElement {
+pub(crate) fn seq(keys: &'static str) -> AnyElement {
     const OR: &[&str] = &[" / ", " 或 ", " or ", " o ", " ou ", " または ", " 또는 ", " veya ", " أو "];
     let sep = OR.iter().find(|o| keys.contains(**o)).copied();
     let parts: Vec<&str> = match sep { Some(o) => keys.split(o).collect(), None => vec![keys] };
@@ -253,6 +253,9 @@ impl Workspace {
                         .child(section(crate::settings::text("键盘快捷键")))
                         .children(crate::shortcuts::rows(cx).into_iter().map(|(_, title, key)| row(title, None, caps(&key))))
                         .children(rows(STANDARD))
+                        // a link, a row, a card or a result: where it opens (tabs.rs `OpenIn`)
+                        .child(row(crate::settings::tr("在后台标签页中打开", "Open in background tab"), None, seq(crate::shortcuts::keys(crate::settings::tr("⌘ + 点击 / 中键点击", "⌘ + Click / Middle-click")))))
+                        .child(row(crate::settings::tr("在新标签页中打开搜索结果", "Open search result in new tab"), None, seq(crate::shortcuts::keys("⌘ + Enter"))))
                         .child(crate::design::Separator::new().my(px(16.)))
                         .child(section("Markdown"))
                         .child(

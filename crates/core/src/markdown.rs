@@ -21,7 +21,8 @@ pub struct Options<'a> {
     pub base: Option<&'a Path>,
     /// In place, outside the library: the file's name (no extension). The
     /// library's own images and attachments it uses are copied beside it,
-    /// into `<name>.assets/`.
+    /// into `assets/` (as 下载为 › Markdown and 导出为压缩包 put them), a pasted
+    /// picture named `<name>-<n>`.
     pub name: Option<&'a str>,
     /// Copies already made: library file → path relative to the .md file.
     pub copied: Option<&'a std::collections::HashMap<PathBuf, String>>,
@@ -253,6 +254,8 @@ struct Piece {
     nest: Option<Box<(String, Vec<Piece>)>>,
     /// An HTML block written as it is (`Code { raw }`).
     html: bool,
+    /// A picture.
+    picture: bool,
 }
 
 struct Writer<'a> {
@@ -294,13 +297,17 @@ impl Writer<'_> {
         }
     }
 
-    /// Two neighbouring pieces Obsidian's lines can hold apart either way (`lines`).
-    /// (Where the two lines would read as something else together, a table's first rows, they stay a blank line apart.)
+    /// Two neighbouring pieces Obsidian's lines can hold apart either way (`lines`): two
+    /// paragraphs, or a paragraph and an HTML block on the lines beside it (`<div>` under a
+    /// line, a line under `<!-- … -->`), as Obsidian keeps them.
+    /// (Where the two would read as something else together, a table's first rows, a line
+    /// taken into a `<div>` above it, they stay a blank line apart.)
     fn soft(&self, a: &Piece, b: &Piece) -> bool {
-        if !(self.opts.file && self.opts.attach.is_some_and(|x| x.lines) && a.para && b.para && !a.text.contains('\n') && !b.text.contains('\n')) { return false }
+        let line = |p: &Piece| p.para && !p.text.contains('\n') || p.html;
+        if !(self.opts.file && self.opts.attach.is_some_and(|x| x.lines) && line(a) && line(b) && (a.para || b.para)) { return false }
         // Two lines of words alone are two paragraphs.
-        let plain = |s: &str| s.chars().next().is_some_and(char::is_alphanumeric) && !s.ends_with(' ') && s.chars().all(|c| c.is_alphanumeric() || !c.is_ascii() || " ,.;:!?()'\"%/-+=#@".contains(c));
-        if plain(&a.text) && plain(&b.text) { return true }
+        let plain = |p: &Piece| p.para && p.text.chars().next().is_some_and(char::is_alphanumeric) && !p.text.ends_with(' ') && p.text.chars().all(|c| c.is_alphanumeric() || !c.is_ascii() || " ,.;:!?()'\"%/-+=#@".contains(c));
+        if plain(a) && plain(b) { return true }
         let read = |s: String| -> Vec<String> {
             let bs = crate::paste::markdown_to_blocks(&s, crate::paste::Off { file: true, alt: true, ..Default::default() });
             let mut w = Writer { opts: self.opts, files: vec![], generated: vec![], missing: 0, nest: None };
@@ -310,6 +317,16 @@ impl Writer<'_> {
     }
 
     /// `blocks`, one piece per block written (empty ones are left out).
+    /// `pieces` to look at, not to write: the files it would copy and the pictures it would miss left uncounted.
+    fn probe(&mut self, bs: &[Block]) -> Vec<Piece> {
+        let (files, generated, missing, nest) = (self.files.len(), self.generated.len(), self.missing, self.nest.take());
+        let out = self.pieces(bs);
+        self.files.truncate(files);
+        self.generated.truncate(generated);
+        (self.missing, self.nest) = (missing, nest);
+        out
+    }
+
     fn pieces(&mut self, bs: &[Block]) -> Vec<Piece> {
         let mut out: Vec<Piece> = vec![];
         let mut prev_list = false;
@@ -353,7 +370,7 @@ impl Writer<'_> {
             // (only as it was written: not after a space first became `&#32;`)
             let nest = nest.filter(|(head, kids)| s.strip_prefix(head.as_str()).and_then(|r| r.strip_prefix('\n')) == Some(indent(&joined_raw(kids), "    ").as_str())).map(Box::new);
             let html = matches!(b.kind, BlockKind::Code { raw: true, .. }) && crate::paste::reads_as_html_block(&b.text.text);
-            out.push(Piece { sep, text: s, para: b.kind == BlockKind::Text && b.children.is_empty(), list, nest, html });
+            out.push(Piece { sep, text: s, para: b.kind == BlockKind::Text && b.children.is_empty(), list, nest, html, picture: matches!(b.kind, BlockKind::Image { .. }) });
             prev_list = list;
         }
         out
@@ -372,13 +389,19 @@ impl Writer<'_> {
         let text = if b.is_toc() { b.text.text.clone() } else { inline(&one_line, &mut |k| self.object_link(k)) };
         let text = if !self.opts.file { text } else if b.kind == BlockKind::Text && b.text.is_empty() { BLANK.into() } else if text == BLANK { format!("\\{BLANK}") } else { hold_end(text) };
         // An item that is only a picture (`- ![alt](src)`, as read): the picture on the item's line, when it is one line.
-        let picture = (self.opts.file && b.text.is_empty() && matches!(b.kind, BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })
-            && matches!(b.children.first().map(|c| &c.kind), Some(BlockKind::Image { .. })))
-            .then(|| joined_raw(&self.pieces(&b.children[..1]))).filter(|p| !p.is_empty() && !p.contains('\n'));
-        let rest = &b.children[picture.is_some() as usize..];
+        // What is written first under it, as read back: after children written as nothing (a 电子表格 alone),
+        // out of a column (a grid is what its columns hold), or it would be read back as the item's.
+        let item = self.opts.file && b.text.is_empty() && matches!(b.kind, BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. });
+        let mut kids = (item && !b.children.is_empty()).then(|| self.pieces(&b.children));
+        let picture = kids.as_mut().filter(|ps| ps.first().is_some_and(|p| p.picture && !p.text.is_empty() && !p.text.contains('\n'))).map(|ps| {
+            let p = ps.remove(0);
+            // (the next one first under the item now, as written on its own)
+            if let Some(next) = ps.first_mut() { next.sep = ""; }
+            p.text
+        });
         let nested = |w: &mut Self, head: String| -> String {
             // (children written as nothing, a 电子表格 alone, add no line)
-            let pieces = if rest.is_empty() { vec![] } else { w.pieces(rest) };
+            let pieces = match kids { Some(ps) => ps, None if b.children.is_empty() => vec![], None => w.pieces(&b.children) };
             let kids = joined_raw(&pieces);
             if kids.is_empty() {
                 return head;
@@ -426,7 +449,7 @@ impl Writer<'_> {
             // Read from `> [!tip]+ 标题`: written so again, a bold first paragraph its title.
             BlockKind::Callout { md: Some(ty), .. } => {
                 // (the first block written, as read back: blocks Markdown has nothing for are none)
-                let first = b.children.iter().position(|c| !self.pieces(std::slice::from_ref(c)).is_empty());
+                let first = b.children.iter().position(|c| !self.probe(std::slice::from_ref(c)).is_empty());
                 let (title, body) = match first.map(|k| (k, &b.children[k])) {
                     Some((k, t)) if callout_title(t) => {
                         let mut t = t.text.clone();
@@ -574,14 +597,14 @@ impl Writer<'_> {
         }
     }
 
-    /// Where a library file goes beside a 本机文件: `<name>.assets/<name>-<n>.<ext>`
+    /// Where a library file goes beside a 本机文件: `assets/<name>-<n>.<ext>`
     /// for an image (pasted ones are named by a uuid), the attachment's own
     /// name otherwise; never over a file already there.
     fn beside(&mut self, src: &Path, base: &Path, name: &str, image: bool) -> String {
         if let Some(rel) = self.opts.copied.and_then(|c| c.get(src)).or_else(|| self.files.iter().find(|(p, _)| p == src).map(|(_, r)| r)) {
             return rel.clone();
         }
-        let dir = format!("{}.assets", name.replace('/', "_"));
+        let dir = "assets";
         let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
         // A library image is `<uuid>` when pasted (no name), `<8 hex>-<name>` when it came from a file.
@@ -1505,7 +1528,10 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
     let lines: Vec<&str> = norm.lines().collect();
     let kept: std::collections::HashSet<&str> = out.lines().collect();
     let lost: Vec<&str> = crate::paste::unfenced(&lines).filter(|l| crate::paste::link_def(l).is_some() && !kept.contains(l)).collect();
-    if !lost.is_empty() {
+    // A file of link definitions alone (no blocks): as it is, the blank lines between them too.
+    if !lost.is_empty() && out.trim().is_empty() && lines.iter().all(|l| l.trim().is_empty() || crate::paste::link_def(l).is_some()) {
+        out = norm.trim_start_matches('\n').to_string();
+    } else if !lost.is_empty() {
         let n = out.trim_end().len();
         out.truncate(n);
         out = format!("{out}{}{}\n", if out.is_empty() { "" } else { "\n\n" }, lost.join("\n"));
@@ -1519,8 +1545,12 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
 /// the lines an edited item's children were written in, dedented (`nested_kept`).
 fn preserve_body(norm: &str, pieces: &[Piece], opts: &Options, strict: bool, least: bool) -> String {
     let norm = norm.to_string();
-    let (mut blocks, spans) = crate::paste::markdown_to_blocks_with_lines(&norm, crate::paste::Off { file: true, alt: true, ..Default::default() });
+    let (mut blocks, mut spans) = crate::paste::markdown_to_blocks_with_lines(&norm, crate::paste::Off { file: true, alt: true, ..Default::default() });
     if blocks.len() != spans.len() { return joined(pieces); }
+    // A fence left open runs to the end of the file, past its last line break into the nothing after
+    // it: its lines end with the file's (which its ending below gives again), not with one more.
+    let last = norm.split('\n').count() - norm.ends_with('\n') as usize;
+    for (a, b) in &mut spans { (*a, *b) = ((*a).min(last), (*b).min(last)); }
     // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
     // those stay written as they are.
     let absolute: Vec<bool> = blocks.iter().map(|b| opts.dir.is_some() && stale(b, opts, true)).collect();
@@ -2412,6 +2442,16 @@ mod tests {
         assert_eq!(save(&|d| d.blocks[1].text = RichText::plain("第一段改了。")), "# 标题\n\n第一段改了。\n\n第二段。\n\n- a\n- b\n\n最后一段\n");
         assert_eq!(save(&|d| d.blocks.insert(2, Block::text(""))), "# 标题\n\n第一段。\n&nbsp;\n第二段。\n\n- a\n- b\n\n最后一段\n");
         assert_eq!(save(&|d| d.blocks.push(Block::text("新的一行"))), "# 标题\n\n第一段。\n\n第二段。\n\n- a\n- b\n\n最后一段\n新的一行\n");
+        // An HTML block under a line, a line under a comment: one line break apart, as Obsidian keeps
+        // them, written new or edited; a line a `<div>` above would take in stays a blank line below it.
+        for (md, out) in [("第一行\n<div>\nhi\n</div>\n\n下一段\n", None), ("第一行\n<!-- c -->\n下一行\n", None), ("前\n\n<div>x</div>\n\n后\n", Some("前\n<div>x</div>\n\n后\n"))] {
+            let mut d = parse_file(md, "t", None);
+            assert_eq!(write_file_with(&d, "", &opts(None)).text, out.unwrap_or(md));
+            d.blocks.insert(1, Block::text("新"));
+            let edited = write_file_with(&d, "", &opts(Some(md))).text;
+            assert_eq!(edited, out.unwrap_or(md).replacen('\n', "\n新\n", 1).replacen("新\n\n", "新\n", 1), "{md:?}");
+            assert_eq!(texts(&parse_file(&edited, "t", None)), texts(&d));
+        }
         // Words that would open or close another block on the next line still read back.
         let words = ["===", "---", "- - -", "***", "___", "```", "~~~", "    four", "\tTab", "   three", "| a | b |", "|---|---|", "<div>", "</div>", "$$", "* star", "+ plus",
             "1. one", "1) one", "# h", "> q", "[^1]: note", "[x]: http://a.b", "&nbsp;", "<br>", "a  ", "\\", ":::", "- [ ] todo", "<!-- c -->", "![[p.png]]", "", " ", "\u{a0}", "x $$", "$x$", "x `code", "**bold", "x <b>", "</b> y", "a | b", "-|-", ":-", "x\\", "Setext", "中文段落", "[[链接]]", "#tag", "%%c%%", "x ==hi", "Words, then (more): yes!", "50% = 1/2 + x-y", "a # b", "x - y"];
@@ -4230,6 +4270,18 @@ mod html_blocks {
 
     /// A list item that is only a picture (`- ![alt](src)`, as Obsidian writes it) reads as a bullet
     /// holding the image, and is written back the same, also when nothing hands the writer the original.
+    /// A fence left open runs to the end of the file: saved untouched, the file ends as it did, with no
+    /// line break more (format fuzz, seeds 5047 and 8024: an HTML block runs on to a blank line, so a
+    /// fence right under it closes nothing and opens one). A file of link definitions alone keeps the
+    /// blank lines between them (seeds 13171, 16482).
+    #[test]
+    fn a_fence_left_open_and_link_definitions_alone_keep_the_file() {
+        for md in ["[r]: https://e.com/7\n\n[s]: https://e.com/6 \"t\"\n", "[r]: https://e.com/7\n\n\n[s]: https://e.com/6", "```\n", "a\n\n```\n", "a\n\n```c\nx\n", "```\nx\n\n", "a\n\n```\nx", "<div>\nh\n</div>\n```c\nx\n\n```\n", "a\n\n~~~\nb\n"] {
+            let saved = write_file_with(&parse_file(md, "t", None), "", &Options { original: Some(md), ..Default::default() }).text;
+            assert_eq!(saved, md, "{md:?}");
+        }
+    }
+
     #[test]
     fn a_list_items_sole_image_round_trips() {
         for md in ["- ![湖边](assets/a.jpg)\n- next\n", "1. ![](b.png)\n2. two\n", "- [ ] ![x](d.png)\n    under\n", "- <img src=\"e.png\" width=\"300\">\n"] {
@@ -4240,5 +4292,20 @@ mod html_blocks {
         // Obsidian's `|300` width, kept as the file wrote it.
         let md = "- ![a|300](c.png)\n";
         assert_eq!(write_file_with(&parse_file(md, "t", None), "", &Options { original: Some(md), ..Default::default() }).text, md);
+        // A picture after children written as nothing (a quote of a 电子表格 alone) is still the
+        // first thing under the item: on its line, or it reads back there (format fuzz, seed 408).
+        let sheet = Block::new(BlockKind::Raw { tag: "sheet".into(), xml: "<sheet token=\"s\"/>".into() }, RichText::default());
+        let picture = Block::new(BlockKind::Image { src_kind: "path".into(), src: "p.png".into(), width: None, height: None, caption: None, crop: None, share: None }, RichText::default());
+        let item = Block::new(BlockKind::Bullet, RichText::default()).with_children(vec![Block::new(BlockKind::Quote, RichText::default()).with_children(vec![sheet]), picture.clone()]);
+        let once = write_file(&Document { blocks: vec![item], ..Default::default() }, "", None);
+        assert!(once.starts_with("- <img src=\"p.png\"") && once.lines().count() == 1, "{once}");
+        assert_eq!(write_file(&parse_file(&once, "t", None), "", None), once);
+        // … and one in a column (a grid is what its columns hold), with a block after it (seed 1400).
+        let column = Block::new(BlockKind::Column { ratio: 0.5 }, RichText::default()).with_children(vec![picture]);
+        let code = Block::new(BlockKind::Code { lang: "Rust".into(), caption: None, wrap: false, show_code: true, raw: false, lines: Default::default() }, RichText::plain("x"));
+        let item = Block::new(BlockKind::Ordered { seq: None }, RichText::default()).with_children(vec![Block::new(BlockKind::Grid, RichText::default()).with_children(vec![column]), code]);
+        let once = write_file(&Document { blocks: vec![item], ..Default::default() }, "", None);
+        assert!(once.starts_with("1. <img src=\"p.png\"") && once.contains("\n    ```rust\n"), "{once}");
+        assert_eq!(write_file(&parse_file(&once, "t", None), "", None), once);
     }
 }

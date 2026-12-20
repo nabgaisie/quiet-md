@@ -95,8 +95,11 @@ def run(src, out, script, watch=False):
 
 
 def differs(a, b):
-    d = ImageChops.difference(Image.open(a).convert("RGB").crop(PAGE), Image.open(b).convert("RGB").crop(PAGE))
-    return d.getbbox()
+    # PAGE is in window points. A Retina screenshot has two pixels per point.
+    with Image.open(a) as first, Image.open(b) as other:
+        assert first.size == other.size
+        bounds = tuple(round(v * first.width / 1280) for v in PAGE)
+        return ImageChops.difference(first.convert("RGB").crop(bounds), other.convert("RGB").crop(bounds)).getbbox()
 
 
 def main():
@@ -109,7 +112,10 @@ def main():
     head = "move 700 700\nwait 1500\n"
     # Typed, taken in from the other program, then each opened again after the other.
     lib = run(lib, work / "first", head + "".join(typing(n) for n in DOCS) + "".join(again(n, "reopened") for n in DOCS), watch=True)
-    lib = run(lib, work / "relaunch", head + "".join(again(n, "relaunched") for n in DOCS))
+    # run.py copies the library to a new path. Its top row has a new key, so the
+    # first run's saved expansion no longer opens it. Expand the copy before picking a page.
+    expand = f"row {lib.name}\nwait 500\n"
+    lib = run(lib, work / "relaunch", head + expand + "".join(again(n, "relaunched") for n in DOCS))
     bad = 0
     for name, ext in DOCS.items():
         text = (lib / f"{name}{ext}").read_text()

@@ -36,6 +36,22 @@ A server link grants server access. The separate recovery code grants access to 
 
 The regression tests inspect the outgoing request bodies using a simulated Cloudflare API. For live verification, use a separate test deployment and a disposable folder. Check that a second device can decrypt and sync an edit in both directions. Keep API tokens, pairing links, recovery codes and note contents out of Git and test logs.
 
+## Editor and library backports
+
+These changes come from [Quiet upstream](https://github.com/s1dashu/quiet-md) through `45e293b3`. The short commit IDs identify the original changes for future reviews. The personal build keeps the 0.2.13 base and library format.
+
+| Area | What to try on macOS | Upstream commits |
+| --- | --- | --- |
+| Multiple cursors | Press ⌘D repeatedly to select matching words, or Option-click to add a cursor. Type once to edit every selection. | `96efbd43` |
+| Long documents | Type, split paragraphs and switch windows. The editor reuses unchanged layout and writes eligible DocxXML autosaves in the background. | `2b972e8a`, `d9eb4ef3`, `a3c34a48`, `d34ef7f2`, `580f92a2`, text and diagram work from `83553f55` |
+| Pinned tabs | Open a link or a search result from a pinned tab. Its page stays put. ⌘-click or middle-click to open in the background. | `f8068a29`, `c24e5ead` |
+| Wide tables | Hold Shift and turn the mouse wheel over a wide table to scroll sideways. | `822af9b2` |
+| Editing fixes | Paste an image into an external Markdown file, delete a word in a field with Option-Delete, or Tab through controls with tooltips. Includes Markdown list and code fence fixes, caret animation and equation editor scrolling. | `afca9141`, `0f5ba77b`, `f7e8ce93`, `69c600cc`, `72cb682d`, `c717fc24` |
+| Folder scans | Cache directories marked with `CACHEDIR.TAG` and files excluded by a Git worktree's common repository stay out of the list. | scanning changes from `bd568793` |
+| Secondary font | In Settings → Appearance, choose a fallback for missing characters in document and code fonts. | `606339f5` |
+
+Library scans still skip symbolic links. The update keeps the personal fork's encrypted sync requirement, network defaults and separate app identity. It includes no server deployment, encryption migration, AI context collection or image upload integration.
+
 ## Reviewing updates
 
 Configure the upstream remote once in a fresh clone, then review changes on a topic branch.

@@ -180,6 +180,9 @@ impl Editor {
 
     /// Distinct link targets of the open document, in order.
     pub(super) fn doc_refs(&mut self) -> &[String] {
+        if self.links.refs.0 != Some(self.core.generation) && self.plain_since(self.links.refs.0) {
+            self.links.refs.0 = Some(self.core.generation);
+        }
         if self.links.refs.0 != Some(self.core.generation) {
             let mut seen = HashSet::new();
             let refs = self.core.doc.doc_links().into_iter().map(|l| l.target).filter(|t| seen.insert(t.clone())).collect();
@@ -522,7 +525,8 @@ impl Editor {
                         .cursor_control()
                         .hover(|s| s.bg(Theme::fill_hover_strong()))
                         .active(|s| s.bg(Theme::fill_pressed()))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(EditorEvent::OpenDoc(open.clone()))))
+                        .on_click(cx.listener({ let open = open.clone(); move |_, ev: &ClickEvent, _, cx| cx.emit(EditorEvent::OpenDoc(open.clone(), crate::tabs::OpenIn::click(&ev.modifiers()))) }))
+                        .map(|d| super::link::page_link(d, super::link::LinkTo::Doc(open.clone()), cx))
                         .child(glyph)
                         .child(div().min_w_0().truncate().text_size(px(15.)).text_color(Theme::link()).child(ui_text(name))),
                 )
@@ -566,7 +570,8 @@ impl Editor {
                             .cursor_control()
                             .hover(|s| s.bg(Theme::fill_hover_strong()))
                             .active(|s| s.bg(Theme::fill_pressed()))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(EditorEvent::OpenDoc(open.clone()))))
+                            .on_click(cx.listener({ let open = open.clone(); move |_, ev: &ClickEvent, _, cx| cx.emit(EditorEvent::OpenDoc(open.clone(), crate::tabs::OpenIn::click(&ev.modifiers()))) }))
+                            .map(|d| super::link::page_link(d, super::link::LinkTo::Doc(open.clone()), cx))
                             .child(glyph)
                             .child(div().min_w_0().truncate().text_size(px(15.)).text_color(Theme::link()).child(ui_text(display_title(&c.title).to_string()))),
                     ),
@@ -613,7 +618,8 @@ impl Editor {
                             .cursor_control()
                             .hover(|s| s.bg(Theme::fill_hover_strong()))
                             .active(|s| s.bg(Theme::fill_pressed()))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(EditorEvent::OpenDocAt(target.clone(), ordinal))))
+                            .on_click(cx.listener({ let target = target.clone(); move |_, ev: &ClickEvent, _, cx| cx.emit(EditorEvent::OpenDocAt(target.clone(), ordinal, crate::tabs::OpenIn::click(&ev.modifiers()))) }))
+                            .map(|d| super::link::page_link(d, super::link::LinkTo::DocAt(target.clone(), ordinal), cx))
                             .child(div().absolute().left(px(8.)).top(px(3.)).text_color(Theme::text_placeholder()).child("•"))
                             .child(StyledText::new(text).with_runs(runs)),
                     );
